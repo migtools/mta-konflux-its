@@ -100,12 +100,12 @@ The ROSA pipeline (`mta-tier0-rosa-pipeline`) runs only on specific days to cons
 1. **Update the IntegrationTestScenario** to allow today:
    ```bash
    # Option 1: Allow all days
-   oc patch integrationtestscenario mta-ui-tests-on-multicloud -n art-mta-tenant --type=json -p='[
+   oc patch integrationtestscenario mta-ui-tests-on-rosa -n art-mta-tenant --type=json -p='[
      {"op": "replace", "path": "/spec/params/1/value", "value": "all"}
    ]'
    
    # Option 2: Allow today specifically (e.g., Tuesday)
-   oc patch integrationtestscenario mta-ui-tests-on-multicloud -n art-mta-tenant --type=json -p='[
+   oc patch integrationtestscenario mta-ui-tests-on-rosa -n art-mta-tenant --type=json -p='[
      {"op": "replace", "path": "/spec/params/1/value", "value": "Tuesday"}
    ]'
    ```
@@ -123,12 +123,12 @@ The ROSA pipeline (`mta-tier0-rosa-pipeline`) runs only on specific days to cons
 
 3. **Watch the pipeline run**:
    ```bash
-   oc get pipelinerun -n art-mta-tenant -w | grep mta-ui-tests-on-multicloud
+   oc get pipelinerun -n art-mta-tenant -w | grep mta-ui-tests-on-rosa
    ```
 
 4. **Reset to Monday-only after testing** (optional):
    ```bash
-   oc patch integrationtestscenario mta-ui-tests-on-multicloud -n art-mta-tenant --type=json -p='[
+   oc patch integrationtestscenario mta-ui-tests-on-rosa -n art-mta-tenant --type=json -p='[
      {"op": "replace", "path": "/spec/params/1/value", "value": "Monday"}
    ]'
    ```

@@ -1,0 +1,122 @@
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: log-to-spreadsheet
+  labels:
+    app.kubernetes.io/version: "0.1"
+  annotations:
+    tekton.dev/pipelines.minVersion: "0.12.1"
+    tekton.dev/categories: Logging
+    tekton.dev/tags: googlesheets,logging
+    tekton.dev/displayName: "Log Test Results to Google Sheet"
+spec:
+  description: >-
+    Logs pipeline test results to a central Google Sheet for tracking.
+    Sends test status, NVR, OCP version, and other metadata to a Google Apps Script webhook.
+
+  params:
+    - name: operatorNVR
+      type: string
+      description: Operator NVR (Name-Version-Release)
+    - name: snapshotName
+      type: string
+      description: Snapshot name
+    - name: ocpVersion
+      type: string
+      default: "N/A"
+      description: OCP version tested
+    - name: uiTestStatus
+      type: string
+      default: "SKIPPED"
+      description: UI test status (PASS/FAIL/SKIPPED)
+    - name: dastStatus
+      type: string
+      default: "SKIPPED"
+      description: DAST scan status (PASS/FAIL/SKIPPED)
+    - name: koncurStatus
+      type: string
+      default: "SKIPPED"
+      description: Koncur test status (PASS/FAIL/SKIPPED)
+    - name: pipelineLink
+      type: string
+      description: Link to the pipeline run
+    - name: pipelineType
+      type: string
+      default: "UI"
+      description: Type of pipeline (UI, ROSA, CLI, Upgrade, etc.)
+    - name: webhookSecretName
+      type: string
+      default: "google-sheet-webhook"
+      description: Name of the Kubernetes Secret containing Google Apps Script webhook URL
+    - name: webhookSecretKey
+      type: string
+      default: "url"
+      description: Key in the secret containing the webhook URL
+
+  steps:
+    - name: send-to-sheet
+      image: registry.access.redhat.com/ubi9/ubi-minimal:9.5
+      env:
+        - name: WEBHOOK_URL
+          valueFrom:
+            secretKeyRef:
+              name: $(params.webhookSecretName)
+              key: $(params.webhookSecretKey)
+      script: |
+        #!/bin/bash
+        set -euo pipefail
+
+        OPERATOR_NVR="$(params.operatorNVR)"
+        SNAPSHOT_NAME="$(params.snapshotName)"
+        OCP_VERSION="$(params.ocpVersion)"
+        UI_STATUS="$(params.uiTestStatus)"
+        DAST_STATUS="$(params.dastStatus)"
+        KONCUR_STATUS="$(params.koncurStatus)"
+        PIPELINE_LINK="$(params.pipelineLink)"
+        PIPELINE_TYPE="$(params.pipelineType)"
+
+        # Construct JSON payload
+        PAYLOAD=$(cat <<EOF
+        {
+          "snapshot": "$SNAPSHOT_NAME",
+          "nvr": "$OPERATOR_NVR",
+          "ocp_version": "$OCP_VERSION",
+          "ui_tests": "$UI_STATUS",
+          "dast_scan": "$DAST_STATUS",
+          "koncur_tests": "$KONCUR_STATUS",
+          "pipeline": "$PIPELINE_LINK",
+          "pipeline_type": "$PIPELINE_TYPE"
+        }
+        EOF
+        )
+
+        echo "Logging test results to Google Sheet..."
+        echo "NVR: $OPERATOR_NVR"
+        echo "Snapshot: $SNAPSHOT_NAME"
+        echo "OCP Version: $OCP_VERSION"
+        echo "UI Tests: $UI_STATUS"
+        echo "DAST: $DAST_STATUS"
+        echo "Koncur: $KONCUR_STATUS"
+        echo "Pipeline Type: $PIPELINE_TYPE"
+
+        # Install curl
+        microdnf install -y curl 2>/dev/null || true
+
+        # Send to Google Apps Script
+        HTTP_CODE=$(curl -X POST \
+          -H 'Content-Type: application/json' \
+          --data "$PAYLOAD" \
+          -w "%{http_code}" \
+          -o /tmp/response.txt \
+          -s \
+          "$WEBHOOK_URL")
+
+        if [ "$HTTP_CODE" = "200" ]; then
+          echo "✅ Test results logged successfully"
+          cat /tmp/response.txt
+        else
+          echo "⚠️ Failed to log test results (HTTP $HTTP_CODE)"
+          cat /tmp/response.txt
+          # Don't fail the pipeline if logging fails
+          echo "Continuing pipeline execution..."
+        fi

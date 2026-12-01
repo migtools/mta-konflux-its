@@ -18,9 +18,12 @@ spec:
     - name: operatorNVR
       type: string
       description: Operator NVR (Name-Version-Release)
-    - name: snapshotName
+    - name: snapshotJson
       type: string
-      description: Snapshot name
+      description: Konflux snapshot JSON (used to extract application name and snapshot name)
+    - name: pipelineRunName
+      type: string
+      description: Pipeline run name
     - name: ocpVersion
       type: string
       default: "N/A"
@@ -37,9 +40,6 @@ spec:
       type: string
       default: "SKIPPED"
       description: Koncur test status (PASS/FAIL/SKIPPED)
-    - name: pipelineLink
-      type: string
-      description: Link to the pipeline run
     - name: pipelineType
       type: string
       default: "UI"
@@ -67,13 +67,25 @@ spec:
         set -euo pipefail
 
         OPERATOR_NVR="$(params.operatorNVR)"
-        SNAPSHOT_NAME="$(params.snapshotName)"
+        SNAPSHOT_JSON='$(params.snapshotJson)'
+        PIPELINE_RUN="$(params.pipelineRunName)"
         OCP_VERSION="$(params.ocpVersion)"
         UI_STATUS="$(params.uiTestStatus)"
         DAST_STATUS="$(params.dastStatus)"
         KONCUR_STATUS="$(params.koncurStatus)"
-        PIPELINE_LINK="$(params.pipelineLink)"
         PIPELINE_TYPE="$(params.pipelineType)"
+
+        # Extract application name from snapshot JSON (works for fbc-mta-8-2, fbc-mta-8-3, etc.)
+        APPLICATION_NAME=$(echo "$SNAPSHOT_JSON" | grep -o '"application":"[^"]*"' | cut -d'"' -f4)
+        if [ -z "$APPLICATION_NAME" ]; then
+          APPLICATION_NAME="unknown"
+        fi
+
+        # Use application name as snapshot name (simple approach)
+        SNAPSHOT_NAME="$APPLICATION_NAME"
+
+        # Construct dynamic pipeline link (works for all MTA versions)
+        PIPELINE_LINK="https://konflux-ui.apps.kflux-ocp-p01.7ayg.p1.openshiftapps.com/ns/art-mta-tenant/applications/$APPLICATION_NAME/pipelineruns/$PIPELINE_RUN"
 
         # Construct JSON payload
         PAYLOAD=$(cat <<EOF

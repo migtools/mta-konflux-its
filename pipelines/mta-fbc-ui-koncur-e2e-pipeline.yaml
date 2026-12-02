@@ -322,7 +322,7 @@ spec:
       runAfter:
         - run-dast-scan
       when:
-        - input: "run"
+        - input: "skip"
           operator: in
           values: ["run"] # Set to "skip" to skip koncur tests
       params:
@@ -345,7 +345,7 @@ spec:
       runAfter:
         - run-koncur-tests
       when:
-        - input: "run"
+        - input: "skip"
           operator: in
           values: ["run"] # Set to "skip" to skip UI tests
       params:

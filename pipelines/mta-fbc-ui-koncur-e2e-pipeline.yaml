@@ -178,6 +178,7 @@ spec:
             value: tasks/cleanup-mta.yaml
 
     - name: install-agent-sandbox
+      timeout: 20m
       runAfter:
         - cleanup-existing-mta
       params:
@@ -218,6 +219,7 @@ spec:
             value: tasks/deploy-mta-operator.yaml
 
     - name: verify-agentic-sanity
+      timeout: 10m
       # Last, not alongside the others: run-dast-scan patches
       # feature_auth_required and restarts the UI, which reconciles the Tackle
       # CR and can flip AgenticControllerReady underneath these checks, and
@@ -242,6 +244,7 @@ spec:
             value: tasks/verify-agentic-sanity.yaml
 
     - name: setup-agentic
+      timeout: 15m
       runAfter:
         - verify-agentic-sanity
       when:
@@ -262,6 +265,7 @@ spec:
             value: tasks/setup-agentic.yaml
 
     - name: run-agentic-e2e-tests
+      timeout: 30m
       # Its own run of the UI task rather than a tag added to run-e2e-tests:
       # the spec needs the fixtures setup-agentic creates, and those are only
       # there once the other suites are done.
@@ -291,6 +295,7 @@ spec:
             value: tasks/run-ui-e2e-tests.yaml
 
     - name: run-dast-scan
+      timeout: 10m
       runAfter:
         - deploy-operator
       when:
@@ -313,6 +318,7 @@ spec:
             value: tasks/run-dast-scan.yaml
 
     - name: run-koncur-tests
+      timeout: 30m
       runAfter:
         - run-dast-scan
       when:
@@ -335,6 +341,7 @@ spec:
             value: tasks/run-koncur-hub-tests.yaml
 
     - name: run-e2e-tests
+      timeout: 1h
       runAfter:
         - run-koncur-tests
       when:
@@ -359,6 +366,7 @@ spec:
             value: tasks/run-ui-e2e-tests.yaml
 
     - name: run-solution-server-tests
+      timeout: 20m
       # Last, not alongside the others: enabling kai on the Tackle CR rolls
       # the hub (KAI_URL env) and adds deployments underneath the other
       # suites, and the llm-proxy leg needs auth left as the other suites
@@ -444,6 +452,11 @@ spec:
             value: tasks/slack-notification.yaml
 
     - name: log-test-results
+      timeout: 5m
+      runAfter:
+        - run-e2e-tests
+        - run-dast-scan
+        - run-koncur-tests
       when:
         - input: "$(tasks.deploy-operator.status)"
           operator: in

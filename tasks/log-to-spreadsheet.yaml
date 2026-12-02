@@ -55,7 +55,7 @@ spec:
 
   steps:
     - name: send-to-sheet
-      image: registry.access.redhat.com/ubi9/ubi-minimal:9.5
+      image: registry.access.redhat.com/ubi9/ubi:9.5
       env:
         - name: WEBHOOK_URL
           valueFrom:
@@ -121,6 +121,7 @@ spec:
           -w "%{http_code}" \
           -o /tmp/response.txt \
           -s \
+          --max-time 30 \
           "$WEBHOOK_URL")
 
         if [ "$HTTP_CODE" = "200" ]; then

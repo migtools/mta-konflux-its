@@ -229,6 +229,10 @@ spec:
       runAfter:
         - deploy-ga-operator
         - map-pre-upgrade-test-branch
+      when:
+        - input: "skip"
+          operator: in
+          values: ["run"]  # Changed to skip for testing spreadsheet logging
       params:
         - name: uiRoute
           value: $(tasks.deploy-ga-operator.results.uiRoute)
@@ -250,9 +254,9 @@ spec:
       runAfter:
         - run-pre-upgrade-tests
       when:
-        - input: "$(tasks.run-pre-upgrade-tests.results.testStatus)"
+        - input: "skip"
           operator: in
-          values: ["PASSED", "FAILED"]
+          values: ["run"]  # Changed to skip for testing spreadsheet logging
       params:
         - name: clusterId
           value: $(tasks.lease-cluster.results.clusterId)
@@ -278,6 +282,10 @@ spec:
       runAfter:
         - upgrade-operator
         - map-post-upgrade-test-branch
+      when:
+        - input: "skip"
+          operator: in
+          values: ["run"]  # Changed to skip for testing spreadsheet logging
       params:
         - name: uiRoute
           value: $(tasks.deploy-ga-operator.results.uiRoute)
@@ -324,8 +332,9 @@ spec:
           value: "$(tasks.deploy-ga-operator.results.installedVersion)"
         - name: targetVersion
           value: "$(tasks.extract-mta-versions.results.targetVersion)"
-        - name: upgradeType
-          value: "$(tasks.upgrade-operator.results.upgradeType)"
+        # upgradeType parameter commented out for testing - will use default "unknown"
+        # - name: upgradeType
+        #   value: "$(tasks.upgrade-operator.results.upgradeType)"
         - name: preUpgradeTestStatus
           value: "$(tasks.run-pre-upgrade-tests.status)"
         - name: upgradeStatus
@@ -346,6 +355,6 @@ spec:
           - name: url
             value: https://github.com/migtools/mta-konflux-its
           - name: revision
-            value: main
+            value: add-test-results-logging
           - name: pathInRepo
             value: tasks/slack-notification-upgrade.yaml

@@ -319,7 +319,7 @@ spec:
       when:
         - input: "$(tasks.check-day-of-week.results.shouldRun)"
           operator: in
-          values: ["skip"]  # Changed to "skip" to test spreadsheet logging
+          values: ["true"]
       timeout: 20m
       params:
         - name: uiRoute
@@ -362,7 +362,7 @@ spec:
       when:
         - input: "$(tasks.run-tier0-tests.status)"
           operator: in
-          values: ["Succeeded", "Failed", "Skipped"]
+          values: ["Succeeded", "Failed"]
       params:
         - name: clusterType
           value: $(params.clusterType)
@@ -386,6 +386,6 @@ spec:
           - name: url
             value: https://github.com/migtools/mta-konflux-its
           - name: revision
-            value: add-test-results-logging
+            value: main
           - name: pathInRepo
             value: tasks/multicloud/slack-notification-tier0.yaml

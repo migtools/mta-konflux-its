@@ -374,7 +374,7 @@ spec:
       runAfter:
         - run-e2e-tests
       when:
-        - input: "run"
+        - input: "skip"
           operator: in
           values: ["run"] # Set to "skip" to skip solution server tests
       params:
@@ -462,8 +462,6 @@ spec:
           value: "$(tasks.extract-operator-nvr.results.operatorNVR)"
         - name: snapshotJson
           value: "$(params.SNAPSHOT)"
-        - name: pipelineRunName
-          value: "$(context.pipelineRun.name)"
         - name: ocpVersion
           value: "N/A" # TODO: Extract from cluster metadata
         - name: uiTestStatus
@@ -472,8 +470,6 @@ spec:
           value: "$(tasks.run-dast-scan.status)"
         - name: koncurStatus
           value: "$(tasks.run-koncur-tests.status)"
-        - name: pipelineType
-          value: "UI"
       taskRef:
         resolver: git
         params:

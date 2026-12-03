@@ -40,96 +40,72 @@ spec:
       type: string
       default: "SKIPPED"
       description: Koncur test status (PASS/FAIL/SKIPPED)
-    - name: pipelineType
+    - name: formUrl
       type: string
-      default: "UI"
-      description: Type of pipeline (UI, ROSA, CLI, Upgrade, etc.)
-    - name: webhookSecretName
-      type: string
-      default: "google-sheet-webhook"
-      description: Name of the Kubernetes Secret containing Google Apps Script webhook URL
-    - name: webhookSecretKey
-      type: string
-      default: "url"
-      description: Key in the secret containing the webhook URL
+      default: "https://docs.google.com/forms/d/e/1FAIpQLScYB7pB54BpPjOkcbkQI9x3kWDk8isGw9i99rc1810ApqqBCg/formResponse"
+      description: Google Form submission URL
 
   steps:
     - name: send-to-sheet
       image: registry.access.redhat.com/ubi9/ubi:9.5
-      env:
-        - name: WEBHOOK_URL
-          valueFrom:
-            secretKeyRef:
-              name: $(params.webhookSecretName)
-              key: $(params.webhookSecretKey)
       script: |
         #!/bin/bash
         set -euo pipefail
 
         OPERATOR_NVR="$(params.operatorNVR)"
         SNAPSHOT_JSON='$(params.snapshotJson)'
-        PIPELINE_RUN="$(params.pipelineRunName)"
         OCP_VERSION="$(params.ocpVersion)"
         UI_STATUS="$(params.uiTestStatus)"
         DAST_STATUS="$(params.dastStatus)"
         KONCUR_STATUS="$(params.koncurStatus)"
-        PIPELINE_TYPE="$(params.pipelineType)"
+        FORM_URL="$(params.formUrl)"
 
-        # Extract application name from snapshot JSON (works for fbc-mta-8-2, fbc-mta-8-3, etc.)
+        # Extract application name from snapshot JSON
         APPLICATION_NAME=$(echo "$SNAPSHOT_JSON" | grep -o '"application":"[^"]*"' | cut -d'"' -f4)
         if [ -z "$APPLICATION_NAME" ]; then
           APPLICATION_NAME="unknown"
         fi
 
-        # Use application name as snapshot name (simple approach)
         SNAPSHOT_NAME="$APPLICATION_NAME"
 
-        # Construct dynamic pipeline link (works for all MTA versions)
-        PIPELINE_LINK="https://konflux-ui.apps.kflux-ocp-p01.7ayg.p1.openshiftapps.com/ns/art-mta-tenant/applications/$APPLICATION_NAME/pipelineruns/$PIPELINE_RUN"
-
-        # Construct JSON payload
-        PAYLOAD=$(cat <<EOF
-        {
-          "snapshot": "$SNAPSHOT_NAME",
-          "nvr": "$OPERATOR_NVR",
-          "ocp_version": "$OCP_VERSION",
-          "ui_tests": "$UI_STATUS",
-          "dast_scan": "$DAST_STATUS",
-          "koncur_tests": "$KONCUR_STATUS",
-          "pipeline": "$PIPELINE_LINK",
-          "pipeline_type": "$PIPELINE_TYPE"
-        }
-        EOF
-        )
-
         echo "Logging test results to Google Sheet..."
-        echo "NVR: $OPERATOR_NVR"
         echo "Snapshot: $SNAPSHOT_NAME"
+        echo "Operator NVR: $OPERATOR_NVR"
         echo "OCP Version: $OCP_VERSION"
-        echo "UI Tests: $UI_STATUS"
-        echo "DAST: $DAST_STATUS"
-        echo "Koncur: $KONCUR_STATUS"
-        echo "Pipeline Type: $PIPELINE_TYPE"
+        echo "UI Test Status: $UI_STATUS"
+        echo "DAST Status: $DAST_STATUS"
+        echo "Koncur Status: $KONCUR_STATUS"
 
         # Install curl
         microdnf install -y curl 2>/dev/null || true
 
-        # Send to Google Apps Script
+        # Send to Google Form (URL-encoded form data)
+        # Google Form entry IDs:
+        #   entry.1093581803 = Snapshot
+        #   entry.182104884  = Operator NVR
+        #   entry.245238770  = OCP Version
+        #   entry.1152465949 = UI Test Status
+        #   entry.619816914  = DAST Status
+        #   entry.610391867  = Koncur Status
+
         HTTP_CODE=$(curl -X POST \
-          -H 'Content-Type: application/json' \
-          --data "$PAYLOAD" \
+          --data-urlencode "entry.1093581803=$SNAPSHOT_NAME" \
+          --data-urlencode "entry.182104884=$OPERATOR_NVR" \
+          --data-urlencode "entry.245238770=$OCP_VERSION" \
+          --data-urlencode "entry.1152465949=$UI_STATUS" \
+          --data-urlencode "entry.619816914=$DAST_STATUS" \
+          --data-urlencode "entry.610391867=$KONCUR_STATUS" \
           -w "%{http_code}" \
           -o /tmp/response.txt \
           -s \
           --max-time 30 \
-          "$WEBHOOK_URL")
+          "$FORM_URL")
 
         if [ "$HTTP_CODE" = "200" ]; then
-          echo "✅ Test results logged successfully"
-          cat /tmp/response.txt
+          echo "✅ Test results logged successfully to Google Sheet"
         else
           echo "⚠️ Failed to log test results (HTTP $HTTP_CODE)"
-          cat /tmp/response.txt
+          cat /tmp/response.txt 2>/dev/null || true
           # Don't fail the pipeline if logging fails
           echo "Continuing pipeline execution..."
         fi

@@ -74,6 +74,10 @@ spec:
       type: string
       default: "url"
       description: Key in the secret containing the webhook URL
+    - name: formUrl
+      type: string
+      default: "https://docs.google.com/forms/d/e/1FAIpQLScYB7pB54BpPjOkcbkQI9x3kWDk8isGw9i99rc1810ApqqBCg/formResponse"
+      description: Google Form submission URL for logging to spreadsheet
 
   steps:
     - name: send-notification
@@ -254,4 +258,37 @@ spec:
         else
           echo "⚠️ Failed to send Slack notification (HTTP $HTTP_CODE)"
           cat /tmp/slack-response.txt
+        fi
+
+        # Send to Google Spreadsheet
+        echo ""
+        echo "Logging to Google Spreadsheet..."
+        FORM_URL="$(params.formUrl)"
+
+        # Google Form entry IDs:
+        #   entry.1093581803 = Snapshot
+        #   entry.182104884  = Operator NVR
+        #   entry.245238770  = OCP Version
+        #   entry.1152465949 = UI Test Status
+        #   entry.619816914  = DAST Status
+        #   entry.610391867  = Koncur Status
+
+        FORM_HTTP_CODE=$(curl -X POST \
+          --data-urlencode "entry.1093581803=$SNAPSHOT_NAME" \
+          --data-urlencode "entry.182104884=$OPERATOR_NVR" \
+          --data-urlencode "entry.245238770=$OCP_VERSION" \
+          --data-urlencode "entry.1152465949=$UI_TEST_STATUS" \
+          --data-urlencode "entry.619816914=$DAST_STATUS" \
+          --data-urlencode "entry.610391867=$KONCUR_STATUS" \
+          -w "%{http_code}" \
+          -o /tmp/form-response.txt \
+          -s \
+          --max-time 30 \
+          "$FORM_URL")
+
+        if [ "$FORM_HTTP_CODE" = "200" ]; then
+          echo "✅ Results logged to spreadsheet successfully"
+        else
+          echo "⚠️ Failed to log to spreadsheet (HTTP $FORM_HTTP_CODE)"
+          cat /tmp/form-response.txt 2>/dev/null || true
         fi

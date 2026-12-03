@@ -346,6 +346,6 @@ spec:
           - name: url
             value: https://github.com/migtools/mta-konflux-its
           - name: revision
-            value: add-test-results-logging
+            value: main
           - name: pathInRepo
             value: tasks/slack-notification-upgrade.yaml

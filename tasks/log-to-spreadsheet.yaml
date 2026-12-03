@@ -21,9 +21,6 @@ spec:
     - name: snapshotJson
       type: string
       description: Konflux snapshot JSON (used to extract application name and snapshot name)
-    - name: pipelineRunName
-      type: string
-      description: Pipeline run name
     - name: ocpVersion
       type: string
       default: "N/A"

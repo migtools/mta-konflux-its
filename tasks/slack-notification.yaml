@@ -267,19 +267,25 @@ spec:
 
         # Google Form entry IDs:
         #   entry.1093581803 = Snapshot
-        #   entry.182104884  = Operator NVR
-        #   entry.245238770  = OCP Version
-        #   entry.1152465949 = UI Test Status
-        #   entry.619816914  = DAST Status
-        #   entry.610391867  = Koncur Status
+        #   entry.1225779636 = Operator NVR
+        #   entry.216558415  = OCP Version
+        #   entry.1091751887 = UI Test Status
+        #   entry.265208989  = DAST Status
+        #   entry.688082761  = Koncur Status
+        #   entry.1656517269 = ROSA Test Status (empty for UI pipeline)
+        #   entry.164203081  = Upgrade (empty for UI pipeline)
+        #   entry.67530466   = Pipeline Type
 
         FORM_HTTP_CODE=$(curl -X POST \
           --data-urlencode "entry.1093581803=$SNAPSHOT_NAME" \
-          --data-urlencode "entry.182104884=$OPERATOR_NVR" \
-          --data-urlencode "entry.245238770=$OCP_VERSION" \
-          --data-urlencode "entry.1152465949=$UI_TEST_STATUS" \
-          --data-urlencode "entry.619816914=$DAST_STATUS" \
-          --data-urlencode "entry.610391867=$KONCUR_STATUS" \
+          --data-urlencode "entry.1225779636=$OPERATOR_NVR" \
+          --data-urlencode "entry.216558415=$OCP_VERSION" \
+          --data-urlencode "entry.1091751887=$UI_TEST_STATUS" \
+          --data-urlencode "entry.265208989=$DAST_STATUS" \
+          --data-urlencode "entry.688082761=$KONCUR_STATUS" \
+          --data-urlencode "entry.1656517269=" \
+          --data-urlencode "entry.164203081=" \
+          --data-urlencode "entry.67530466=UI" \
           -w "%{http_code}" \
           -o /tmp/form-response.txt \
           -s \

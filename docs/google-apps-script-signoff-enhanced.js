@@ -87,9 +87,7 @@ function onFormSubmit(e) {
     // Fetch test results BEFORE creating the document
     let testResults = null;
     if (operatorNvr) {
-      Logger.log('Fetching test results for NVR: ' + operatorNvr);
       testResults = fetchTestResults(operatorNvr);
-      Logger.log('Test results found: ' + JSON.stringify(testResults, null, 2));
     }
 
     // Create the document with test results

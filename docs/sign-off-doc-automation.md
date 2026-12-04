@@ -13,7 +13,7 @@ When you trigger the Slack workflow with an MTA version and operator NVR:
 ## Quick Links
 
 ### 🚀 Start Here
-**Slack Workflow**: [Create MTA Sign-Off Doc](https://redhat.enterprise.slack.com/workflows/...)
+**Slack Workflow**: [Create MTA Sign-Off Doc](https://slack.com/shortcuts/Ft0CJN2XQLF3/0cf383344de45cfc1f92607150cd7f2f)
 - Trigger this workflow to create a new sign-off document
 
 ### 📊 Spreadsheets
@@ -152,41 +152,6 @@ If the Google Form questions change, update entry IDs in **all 3 slack notificat
 2. Click on a question
 3. Look at URL: `entry.1234567890` is the entry ID
 4. Update the form submission code in all 3 tasks
-
-## Troubleshooting
-
-### Sign-off doc not created
-
-**Check**:
-1. Sign-Off Tracker spreadsheet → Status column shows error?
-2. Apps Script → View → Execution log for errors
-3. Verify Operator NVR exactly matches what's in Test Results spreadsheet
-
-### Test results not populating
-
-**Check**:
-1. Test Results spreadsheet has data for that NVR?
-2. OCP Version column is populated?
-3. Status columns have `Pass`/`Fail`/`Skipped` (not `Succeeded`/`Failed`)?
-
-**Common issues**:
-- **Wrong NVR format**: Must match exactly (including build number)
-- **No test data yet**: Pipelines haven't run for this NVR
-- **Column mismatch**: Apps Script column mapping doesn't match spreadsheet
-
-### OCP versions not updating
-
-**Check**:
-1. Template has placeholders: `OCP <latest ver>`, `OCP <latest ver - 1>`, etc.
-2. Test Results spreadsheet has OCP Version populated
-3. Apps Script has correct TEST_COLS mapping
-
-### Double parentheses in dates
-
-**Check**:
-- Template should have `((xx/yy/202z))` (double parentheses)
-- Apps Script replaces with single parentheses `(04/12/2026)`
-- If you see double in output, the regex replacement needs updating
 
 ## Architecture Diagram
 

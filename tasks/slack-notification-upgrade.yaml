@@ -23,6 +23,7 @@ spec:
       description: Target MTA version (e.g., "8.2.3")
     - name: upgradeType
       type: string
+      default: "unknown"
       description: Upgrade type (Z_STREAM or Y_STREAM)
     - name: preUpgradeTestStatus
       type: string
@@ -55,6 +56,10 @@ spec:
       type: string
       default: "url"
       description: Key in the secret containing the webhook URL
+    - name: formUrl
+      type: string
+      default: "https://docs.google.com/forms/d/e/1FAIpQLScYB7pB54BpPjOkcbkQI9x3kWDk8isGw9i99rc1810ApqqBCg/formResponse"
+      description: Google Form submission URL for logging to spreadsheet
 
   steps:
     - name: send-notification
@@ -210,4 +215,63 @@ spec:
         else
           echo "⚠️ Failed to send Slack notification (HTTP $HTTP_CODE)"
           cat /tmp/slack-response.txt
+        fi
+
+        # Send to Google Spreadsheet
+        echo ""
+        echo "Logging to Google Spreadsheet..."
+        FORM_URL="$(params.formUrl)"
+
+        # Determine overall upgrade status for spreadsheet
+        # If any step failed, mark as Failed
+        # If all that ran succeeded, mark as Succeeded
+        # Otherwise mark as Skipped
+        UPGRADE_OVERALL_STATUS="Skipped"
+        if [ "$PRE_UPGRADE_STATUS" = "Failed" ] || [ "$UPGRADE_STATUS" = "Failed" ] || [ "$POST_UPGRADE_STATUS" = "Failed" ]; then
+          UPGRADE_OVERALL_STATUS="Failed"
+        elif [ "$PRE_UPGRADE_STATUS" = "Succeeded" ] && [ "$UPGRADE_STATUS" = "Succeeded" ] && [ "$POST_UPGRADE_STATUS" = "Succeeded" ]; then
+          UPGRADE_OVERALL_STATUS="Succeeded"
+        fi
+
+        echo "Logging upgrade test results:"
+        echo "  Snapshot: $SNAPSHOT_NAME"
+        echo "  Operator NVR: $OPERATOR_NVR"
+        echo "  OCP Version: $OCP_VERSION"
+        echo "  Upgrade Status: $UPGRADE_OVERALL_STATUS (Pre: $PRE_UPGRADE_STATUS, Upgrade: $UPGRADE_STATUS, Post: $POST_UPGRADE_STATUS)"
+
+        # Convert Tekton status to user-friendly format for spreadsheet
+        UPGRADE_RESULT=$(if [ "$UPGRADE_OVERALL_STATUS" = "Succeeded" ]; then echo "Pass"; elif [ "$UPGRADE_OVERALL_STATUS" = "Failed" ]; then echo "Fail"; else echo "$UPGRADE_OVERALL_STATUS"; fi)
+
+        # Google Form entry IDs:
+        #   entry.1093581803 = Snapshot
+        #   entry.1225779636 = Operator NVR
+        #   entry.216558415  = OCP Version
+        #   entry.1091751887 = UI Test Status (empty for Upgrade)
+        #   entry.265208989  = DAST Status (empty for Upgrade)
+        #   entry.688082761  = Koncur Status (empty for Upgrade)
+        #   entry.1656517269 = ROSA Test Status (empty for Upgrade)
+        #   entry.164203081  = Upgrade
+        #   entry.67530466   = Pipeline Type
+
+        FORM_HTTP_CODE=$(curl -X POST \
+          --data-urlencode "entry.1093581803=$SNAPSHOT_NAME" \
+          --data-urlencode "entry.1225779636=$OPERATOR_NVR" \
+          --data-urlencode "entry.216558415=$OCP_VERSION" \
+          --data-urlencode "entry.1091751887=" \
+          --data-urlencode "entry.265208989=" \
+          --data-urlencode "entry.688082761=" \
+          --data-urlencode "entry.1656517269=" \
+          --data-urlencode "entry.164203081=$UPGRADE_RESULT" \
+          --data-urlencode "entry.67530466=Upgrade" \
+          -w "%{http_code}" \
+          -o /tmp/form-response.txt \
+          -s \
+          --max-time 30 \
+          "$FORM_URL")
+
+        if [ "$FORM_HTTP_CODE" = "200" ]; then
+          echo "✅ Results logged to spreadsheet successfully"
+        else
+          echo "⚠️ Failed to log to spreadsheet (HTTP $FORM_HTTP_CODE)"
+          cat /tmp/form-response.txt 2>/dev/null || true
         fi

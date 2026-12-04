@@ -74,6 +74,10 @@ spec:
       type: string
       default: "url"
       description: Key in the secret containing the webhook URL
+    - name: formUrl
+      type: string
+      default: "https://docs.google.com/forms/d/e/1FAIpQLScYB7pB54BpPjOkcbkQI9x3kWDk8isGw9i99rc1810ApqqBCg/formResponse"
+      description: Google Form submission URL for logging to spreadsheet
 
   steps:
     - name: send-notification
@@ -254,4 +258,48 @@ spec:
         else
           echo "⚠️ Failed to send Slack notification (HTTP $HTTP_CODE)"
           cat /tmp/slack-response.txt
+        fi
+
+        # Send to Google Spreadsheet
+        echo ""
+        echo "Logging to Google Spreadsheet..."
+        FORM_URL="$(params.formUrl)"
+
+        # Convert Tekton statuses to user-friendly format for spreadsheet
+        UI_TEST_RESULT=$(if [ "$UI_TEST_STATUS" = "Succeeded" ]; then echo "Pass"; elif [ "$UI_TEST_STATUS" = "Failed" ]; then echo "Fail"; else echo "$UI_TEST_STATUS"; fi)
+        DAST_RESULT=$(if [ "$DAST_STATUS" = "Succeeded" ]; then echo "Pass"; elif [ "$DAST_STATUS" = "Failed" ]; then echo "Fail"; else echo "$DAST_STATUS"; fi)
+        KONCUR_RESULT=$(if [ "$KONCUR_STATUS" = "Succeeded" ]; then echo "Pass"; elif [ "$KONCUR_STATUS" = "Failed" ]; then echo "Fail"; else echo "$KONCUR_STATUS"; fi)
+
+        # Google Form entry IDs:
+        #   entry.1093581803 = Snapshot
+        #   entry.1225779636 = Operator NVR
+        #   entry.216558415  = OCP Version
+        #   entry.1091751887 = UI Test Status
+        #   entry.265208989  = DAST Status
+        #   entry.688082761  = Koncur Status
+        #   entry.1656517269 = ROSA Test Status (empty for UI pipeline)
+        #   entry.164203081  = Upgrade (empty for UI pipeline)
+        #   entry.67530466   = Pipeline Type
+
+        FORM_HTTP_CODE=$(curl -X POST \
+          --data-urlencode "entry.1093581803=$SNAPSHOT_NAME" \
+          --data-urlencode "entry.1225779636=$OPERATOR_NVR" \
+          --data-urlencode "entry.216558415=$OCP_VERSION" \
+          --data-urlencode "entry.1091751887=$UI_TEST_RESULT" \
+          --data-urlencode "entry.265208989=$DAST_RESULT" \
+          --data-urlencode "entry.688082761=$KONCUR_RESULT" \
+          --data-urlencode "entry.1656517269=" \
+          --data-urlencode "entry.164203081=" \
+          --data-urlencode "entry.67530466=UI" \
+          -w "%{http_code}" \
+          -o /tmp/form-response.txt \
+          -s \
+          --max-time 30 \
+          "$FORM_URL")
+
+        if [ "$FORM_HTTP_CODE" = "200" ]; then
+          echo "✅ Results logged to spreadsheet successfully"
+        else
+          echo "⚠️ Failed to log to spreadsheet (HTTP $FORM_HTTP_CODE)"
+          cat /tmp/form-response.txt 2>/dev/null || true
         fi

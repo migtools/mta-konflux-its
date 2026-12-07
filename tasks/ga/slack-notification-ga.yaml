@@ -1,0 +1,198 @@
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: slack-notification-ga
+  labels:
+    app.kubernetes.io/version: "0.1"
+  annotations:
+    tekton.dev/pipelines.minVersion: "0.12.1"
+    tekton.dev/categories: Notification
+    tekton.dev/tags: slack,notification,ga,production
+    tekton.dev/displayName: "Send Slack Notification for GA Tests"
+spec:
+  description: >-
+    Send GA/production test results notification to Slack channel and log to spreadsheet.
+
+  params:
+    - name: testStatus
+      type: string
+      description: Test execution status (Succeeded/Failed/Skipped)
+    - name: operatorNVR
+      type: string
+      description: Operator NVR tested
+    - name: ocpVersion
+      type: string
+      description: OCP version tested (e.g., 5.0)
+    - name: snapshotJson
+      type: string
+      description: Snapshot JSON
+    - name: pipelineRunName
+      type: string
+      description: Name of the pipeline run
+    - name: testBranch
+      type: string
+      default: "main"
+      description: UI test branch used
+    - name: slackWebhookSecretName
+      type: string
+      default: "slack-webhook-ga"
+      description: Name of the Kubernetes Secret containing Slack webhook URL
+    - name: slackWebhookSecretKey
+      type: string
+      default: "url"
+      description: Key in the secret containing the webhook URL
+    - name: formUrl
+      type: string
+      default: "https://docs.google.com/forms/d/e/1FAIpQLScYB7pB54BpPjOkcbkQI9x3kWDk8isGw9i99rc1810ApqqBCg/formResponse"
+      description: Google Form submission URL for logging to spreadsheet
+
+  steps:
+    - name: send-notification
+      image: registry.access.redhat.com/ubi9/ubi:9.5
+      env:
+        - name: SLACK_WEBHOOK_URL
+          valueFrom:
+            secretKeyRef:
+              name: $(params.slackWebhookSecretName)
+              key: $(params.slackWebhookSecretKey)
+      script: |
+        #!/bin/bash
+        set -euo pipefail
+
+        TEST_STATUS="$(params.testStatus)"
+        OPERATOR_NVR="$(params.operatorNVR)"
+        OCP_VERSION="$(params.ocpVersion)"
+        SNAPSHOT_JSON='$(params.snapshotJson)'
+        PIPELINE_RUN="$(params.pipelineRunName)"
+        TEST_BRANCH="$(params.testBranch)"
+
+        # Install oc and jq
+        if ! command -v oc &> /dev/null; then
+          echo "Installing oc CLI..."
+          curl -sL https://mirror.openshift.com/pub/openshift-v4/clients/ocp/stable/openshift-client-linux.tar.gz | tar -xzf - -C /usr/local/bin oc
+          chmod +x /usr/local/bin/oc
+        fi
+
+        if ! command -v jq &> /dev/null; then
+          echo "Installing jq..."
+          curl -sL https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-linux-amd64 -o /usr/local/bin/jq
+          chmod +x /usr/local/bin/jq
+        fi
+
+        # Extract snapshot name from pipelineRun label
+        SNAPSHOT_NAME=$(oc get pipelinerun "$PIPELINE_RUN" -o jsonpath='{.metadata.labels.appstudio\.openshift\.io/snapshot}' 2>/dev/null || true)
+
+        # Fallback: use application name
+        if [ -z "$SNAPSHOT_NAME" ]; then
+          SNAPSHOT_NAME=$(echo "$SNAPSHOT_JSON" | jq -r '.application // "unknown"')
+        fi
+
+        # Last resort
+        if [ -z "$SNAPSHOT_NAME" ] || [ "$SNAPSHOT_NAME" = "null" ]; then
+          SNAPSHOT_NAME="unknown"
+        fi
+
+        echo "Sending Slack notification for GA tier-0 test"
+        echo "Snapshot: $SNAPSHOT_NAME"
+        echo "Operator NVR: $OPERATOR_NVR"
+        echo "OCP Version: $OCP_VERSION"
+        echo "Test Status: $TEST_STATUS"
+        echo "Test Branch: $TEST_BRANCH"
+
+        # Determine status emoji
+        if [ "$TEST_STATUS" = "Succeeded" ]; then
+          STATUS_EMOJI=":white_check_mark:"
+          STATUS_TEXT="PASSED"
+        elif [ "$TEST_STATUS" = "Failed" ]; then
+          STATUS_EMOJI=":x:"
+          STATUS_TEXT="FAILED"
+        else
+          STATUS_EMOJI=":fast_forward:"
+          STATUS_TEXT="SKIPPED"
+        fi
+
+        # Construct Konflux UI link
+        APPLICATION_NAME=$(echo "$SNAPSHOT_JSON" | jq -r '.application // "unknown"')
+        PIPELINE_LINK="https://konflux-ui.apps.kflux-ocp-p01.7ayg.p1.openshiftapps.com/ns/art-mta-tenant/applications/$APPLICATION_NAME/pipelineruns/$PIPELINE_RUN"
+
+        # Construct Slack message
+        MESSAGE=$(cat <<EOF
+        {
+          "snapshot": "$SNAPSHOT_NAME",
+          "nvr": "$OPERATOR_NVR",
+          "ocp_version": "$OCP_VERSION",
+          "test_status": "$STATUS_EMOJI $STATUS_TEXT (GA Tier-0)",
+          "test_branch": "$TEST_BRANCH",
+          "pipeline": "$PIPELINE_LINK"
+        }
+        EOF
+        )
+
+        # Install curl if not present
+        if ! command -v curl &> /dev/null; then
+          echo "Installing curl..."
+          microdnf install -y curl
+        fi
+
+        # Send to Slack
+        echo "Sending notification to Slack..."
+        HTTP_CODE=$(curl -X POST -H 'Content-type: application/json' \
+          --data "$MESSAGE" \
+          -w "%{http_code}" \
+          -o /tmp/slack-response.txt \
+          "$SLACK_WEBHOOK_URL")
+
+        if [ "$HTTP_CODE" = "200" ]; then
+          echo "✅ Slack notification sent successfully"
+        else
+          echo "⚠️ Failed to send Slack notification (HTTP $HTTP_CODE)"
+          cat /tmp/slack-response.txt
+        fi
+
+        # Send to Google Spreadsheet
+        echo ""
+        echo "Logging to Google Spreadsheet..."
+        FORM_URL="$(params.formUrl)"
+
+        echo "Logging GA tier-0 test results:"
+        echo "  Snapshot: $SNAPSHOT_NAME"
+        echo "  Operator NVR: $OPERATOR_NVR"
+        echo "  OCP Version: $OCP_VERSION"
+        echo "  Tier-0 Test Status: $TEST_STATUS"
+
+        # Convert Tekton status to user-friendly format for spreadsheet
+        TIER0_RESULT=$(if [ "$TEST_STATUS" = "Succeeded" ]; then echo "Pass"; elif [ "$TEST_STATUS" = "Failed" ]; then echo "Fail"; else echo "$TEST_STATUS"; fi)
+
+        # Google Form entry IDs:
+        #   entry.1093581803 = Snapshot
+        #   entry.1225779636 = Operator NVR
+        #   entry.216558415  = OCP Version
+        #   entry.1091751887 = UI Test Status (tier-0 for GA)
+        #   entry.265208989  = DAST Status (empty for GA)
+        #   entry.688082761  = Koncur Status (empty for GA)
+        #   entry.1656517269 = ROSA Test Status (empty for GA)
+        #   entry.164203081  = Upgrade (empty for GA)
+        #   entry.67530466   = Pipeline Type
+
+        FORM_HTTP_CODE=$(curl -X POST \
+          --data-urlencode "entry.1093581803=$SNAPSHOT_NAME" \
+          --data-urlencode "entry.1225779636=$OPERATOR_NVR" \
+          --data-urlencode "entry.216558415=$OCP_VERSION" \
+          --data-urlencode "entry.1091751887=$TIER0_RESULT" \
+          --data-urlencode "entry.265208989=" \
+          --data-urlencode "entry.688082761=" \
+          --data-urlencode "entry.1656517269=" \
+          --data-urlencode "entry.164203081=" \
+          --data-urlencode "entry.67530466=GA-Tier0" \
+          -w "%{http_code}" \
+          -o /tmp/form-response.txt \
+          -s \
+          --max-time 30 \
+          "$FORM_URL")
+
+        if [ "$FORM_HTTP_CODE" = "200" ]; then
+          echo "✅ Results logged to spreadsheet successfully"
+        else
+          echo "⚠️ Failed to log to spreadsheet (HTTP $FORM_HTTP_CODE)"
+          cat /tmp/form-response.txt 2>/dev/null || true
+        fi

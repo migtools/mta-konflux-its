@@ -1,0 +1,94 @@
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: check-production-snapshot
+  labels:
+    app.kubernetes.io/version: "0.1"
+  annotations:
+    tekton.dev/pipelines.minVersion: "0.12.1"
+    tekton.dev/categories: Utility
+    tekton.dev/tags: filter,ga,production
+    tekton.dev/displayName: "Check if Snapshot is Production/GA Build"
+spec:
+  description: >-
+    Verify that the snapshot is a production/GA build by checking for art.redhat.com/env=prod annotation.
+    Exits with error if snapshot is not a production build to prevent running GA tests on dev snapshots.
+
+  params:
+    - name: snapshotJson
+      type: string
+      description: "Snapshot JSON"
+
+  steps:
+    - name: check
+      image: registry.access.redhat.com/ubi9/ubi:9.5
+      script: |
+        #!/bin/bash
+        set -euo pipefail
+
+        SNAPSHOT_JSON='$(params.snapshotJson)'
+
+        echo "Checking if snapshot is a production build..."
+
+        # Install oc and jq
+        if ! command -v oc &> /dev/null; then
+          echo "Installing oc CLI..."
+          curl -sL https://mirror.openshift.com/pub/openshift-v4/clients/ocp/stable/openshift-client-linux.tar.gz | tar -xzf - -C /usr/local/bin oc
+          chmod +x /usr/local/bin/oc
+        fi
+
+        if ! command -v jq &> /dev/null; then
+          echo "Installing jq..."
+          curl -sL https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-linux-amd64 -o /usr/local/bin/jq
+          chmod +x /usr/local/bin/jq
+        fi
+
+        # Extract snapshot name
+        SNAPSHOT_NAME=$(echo "$SNAPSHOT_JSON" | jq -r '.application // empty')
+        if [ -z "$SNAPSHOT_NAME" ]; then
+          echo "ERROR: Cannot extract snapshot name from JSON"
+          exit 1
+        fi
+
+        echo "Snapshot: $SNAPSHOT_NAME"
+
+        # Check if snapshot exists and get annotations
+        if ! oc get snapshot "$SNAPSHOT_NAME" &>/dev/null; then
+          echo ""
+          echo "=========================================="
+          echo "ERROR: SNAPSHOT NOT FOUND"
+          echo "=========================================="
+          echo ""
+          echo "Snapshot: $SNAPSHOT_NAME"
+          echo ""
+          echo "Cannot verify if this is a production snapshot."
+          echo "=========================================="
+          exit 1
+        fi
+
+        # Check for art.redhat.com/env annotation
+        ART_ENV=$(oc get snapshot "$SNAPSHOT_NAME" -o jsonpath='{.metadata.annotations.art\.redhat\.com/env}' || echo "")
+
+        echo "art.redhat.com/env: ${ART_ENV:-<not set>}"
+
+        if [ "$ART_ENV" != "prod" ]; then
+          echo ""
+          echo "=========================================="
+          echo "NOT A PRODUCTION SNAPSHOT"
+          echo "=========================================="
+          echo ""
+          echo "Snapshot: $SNAPSHOT_NAME"
+          echo "art.redhat.com/env: ${ART_ENV:-<not set>}"
+          echo ""
+          echo "This test scenario only runs on production snapshots."
+          echo "Production snapshots have art.redhat.com/env=prod"
+          echo ""
+          echo "Skipping to conserve cluster resources."
+          echo "=========================================="
+          exit 1
+        fi
+
+        echo ""
+        echo "✅ Production snapshot verified"
+        echo "   art.redhat.com/env = prod"
+        echo "   Pipeline will continue"

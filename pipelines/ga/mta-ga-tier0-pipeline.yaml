@@ -40,8 +40,25 @@ spec:
       value: $(tasks.run-tier0-tests.results.testStatus)
 
   tasks:
+    # Check if this is a production snapshot
+    - name: check-production-snapshot
+      params:
+        - name: snapshotJson
+          value: $(params.SNAPSHOT)
+      taskRef:
+        resolver: git
+        params:
+          - name: url
+            value: https://github.com/migtools/mta-konflux-its
+          - name: revision
+            value: main
+          - name: pathInRepo
+            value: tasks/ga/check-production-snapshot.yaml
+
     # Parse snapshot metadata
     - name: parse-metadata
+      runAfter:
+        - check-production-snapshot
       params:
         - name: SNAPSHOT
           value: $(params.SNAPSHOT)

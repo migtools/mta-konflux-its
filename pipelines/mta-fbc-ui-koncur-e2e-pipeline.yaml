@@ -281,7 +281,7 @@ spec:
         - name: gitRepository
           value: https://github.com/migtools/mta-tackle2-ui.git
         - name: gitBranch
-          value: main
+          value: $(params.uiTestBranch)
         - name: testTags
           value: "@agentic"
       taskRef:
@@ -354,7 +354,7 @@ spec:
         - name: gitRepository
           value: https://github.com/migtools/mta-tackle2-ui.git
         - name: gitBranch
-          value: main
+          value: $(params.uiTestBranch)
       taskRef:
         resolver: git
         params:

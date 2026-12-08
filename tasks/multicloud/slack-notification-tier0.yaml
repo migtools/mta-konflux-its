@@ -69,11 +69,30 @@ spec:
         TEST_STATUS="$(params.testStatus)"
         CLUSTER_TYPE="$(params.clusterType)"
         CLUSTER_TYPE_LABEL="$(params.clusterTypeLabel)"
-        SNAPSHOT="$(params.snapshotName)"
         OPERATOR_NVR="$(params.operatorNVR)"
         CLUSTER_ID="$(params.clusterId)"
         PIPELINE_RUN="$(params.pipelineRunName)"
         TRIGGERED_BY="$(params.triggeredBy)"
+
+        # Install oc CLI to extract snapshot name and OCP version
+        if ! command -v oc &> /dev/null; then
+          echo "Installing oc CLI..."
+          curl -sL https://mirror.openshift.com/pub/openshift-v4/clients/ocp/stable/openshift-client-linux.tar.gz | tar -xzf - -C /usr/local/bin oc
+          chmod +x /usr/local/bin/oc
+        fi
+
+        # Extract snapshot name from pipelineRun label
+        SNAPSHOT=$(oc get pipelinerun "$PIPELINE_RUN" -o jsonpath='{.metadata.labels.appstudio\.openshift\.io/snapshot}' 2>/dev/null || true)
+
+        # Fallback: use snapshotName parameter
+        if [ -z "$SNAPSHOT" ]; then
+          SNAPSHOT="$(params.snapshotName)"
+        fi
+
+        # Last resort
+        if [ -z "$SNAPSHOT" ]; then
+          SNAPSHOT="unknown"
+        fi
 
         echo "Sending Slack notification for multicloud tier-0 test"
         echo "Cluster Type: $CLUSTER_TYPE ($CLUSTER_TYPE_LABEL)"
@@ -133,13 +152,6 @@ spec:
         echo ""
         echo "Logging to Google Spreadsheet..."
         FORM_URL="$(params.formUrl)"
-
-        # Install oc CLI to extract OCP version
-        if ! command -v oc &> /dev/null; then
-          echo "Installing oc CLI..."
-          curl -sL https://mirror.openshift.com/pub/openshift-v4/clients/ocp/stable/openshift-client-linux.tar.gz | tar -xzf - -C /usr/local/bin oc
-          chmod +x /usr/local/bin/oc
-        fi
 
         # Extract OCP version from snapshot annotation
         OCP_VERSION="N/A"

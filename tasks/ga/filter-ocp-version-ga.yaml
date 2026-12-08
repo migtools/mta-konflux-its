@@ -1,0 +1,155 @@
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: filter-ocp-version-ga
+  labels:
+    app.kubernetes.io/version: "0.1"
+  annotations:
+    tekton.dev/pipelines.minVersion: "0.12.1"
+    tekton.dev/categories: Utility
+    tekton.dev/tags: filter,ocp,ga,production
+    tekton.dev/displayName: "Filter OCP Version for GA/Production Snapshots"
+spec:
+  description: >-
+    Filter GA/production snapshots by OCP version. Extracts OCP version from FBC image labels
+    instead of snapshot annotations (since production snapshots don't have target_branch annotation).
+    Only allows tests to run on specific OCP versions to avoid wasting cluster resources.
+
+  params:
+    - name: snapshotJson
+      type: string
+      description: "Snapshot JSON (contains FBC image reference)"
+    - name: allowedOcpVersions
+      type: string
+      default: "4.22"
+      description: "Comma-separated list of allowed OCP versions for GA testing (e.g., 4.22)"
+
+  results:
+    - name: shouldRun
+      description: "true if test should run on this OCP version, false to skip"
+    - name: ocpVersion
+      description: "Detected OCP version (e.g., 5.0)"
+
+  steps:
+    - name: check-ocp-version
+      image: registry.access.redhat.com/ubi9/ubi:9.5
+      script: |
+        #!/bin/bash
+        set -euo pipefail
+
+        SNAPSHOT_JSON='$(params.snapshotJson)'
+        ALLOWED_VERSIONS="$(params.allowedOcpVersions)"
+
+        echo "GA OCP Version Filter"
+        echo "====================="
+        echo "Allowed versions: $ALLOWED_VERSIONS"
+        echo ""
+
+        # Install oc and jq
+        if ! command -v oc &> /dev/null; then
+          echo "Installing oc CLI..."
+          curl -sL https://mirror.openshift.com/pub/openshift-v4/clients/ocp/stable/openshift-client-linux.tar.gz | tar -xzf - -C /usr/local/bin oc
+          chmod +x /usr/local/bin/oc
+        fi
+
+        if ! command -v jq &> /dev/null; then
+          echo "Installing jq..."
+          curl -sL https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-linux-amd64 -o /usr/local/bin/jq
+          chmod +x /usr/local/bin/jq
+        fi
+
+        # Extract FBC image from snapshot JSON
+        FBC_IMAGE=$(echo "$SNAPSHOT_JSON" | jq -r '.components[0].containerImage' || echo "")
+
+        if [ -z "$FBC_IMAGE" ]; then
+          echo ""
+          echo "=========================================="
+          echo "ERROR: CANNOT EXTRACT FBC IMAGE"
+          echo "=========================================="
+          echo ""
+          echo "Could not extract FBC image from snapshot JSON"
+          echo "Expected: .components[0].containerImage"
+          echo ""
+          echo "Skipping tests to conserve cluster resources."
+          echo "=========================================="
+          exit 1
+        fi
+
+        echo "FBC Image: $FBC_IMAGE"
+        echo ""
+
+        # Get OCP version from FBC image labels
+        echo "Extracting OCP version from FBC image labels..."
+
+        # Extract NVR label which contains OCP version (e.g., mta-operator-fbc-8.3.4-20261123033943.ocp4.18)
+        FBC_NVR=$(oc image info --filter-by-os=linux/amd64 "$FBC_IMAGE" 2>&1 | \
+          grep "com.redhat.art.nvr=" | \
+          sed 's/.*com.redhat.art.nvr=//' || echo "")
+
+        if [ -z "$FBC_NVR" ]; then
+          echo ""
+          echo "=========================================="
+          echo "ERROR: CANNOT EXTRACT FBC NVR"
+          echo "=========================================="
+          echo ""
+          echo "FBC Image: $FBC_IMAGE"
+          echo ""
+          echo "Could not find com.redhat.art.nvr label in image"
+          echo ""
+          echo "This may not be a GA/production snapshot."
+          echo "Skipping tests to conserve cluster resources."
+          echo "=========================================="
+          exit 1
+        fi
+
+        echo "FBC NVR: $FBC_NVR"
+
+        # Extract OCP version from NVR
+        # Example: mta-operator-fbc-8.3.4-20261123033943.ocp4.18 → 4.18
+        # Example: mta-operator-fbc-8.3.4-20261123034029.ocp5.0 → 5.0
+        if echo "$FBC_NVR" | grep -qE '\.ocp[0-9]+\.[0-9]+'; then
+          OCP_VERSION=$(echo "$FBC_NVR" | grep -oE '\.ocp[0-9]+\.[0-9]+' | sed 's/\.ocp//')
+        else
+          echo ""
+          echo "=========================================="
+          echo "ERROR: CANNOT EXTRACT OCP VERSION"
+          echo "=========================================="
+          echo ""
+          echo "FBC NVR: $FBC_NVR"
+          echo ""
+          echo "Expected format: ...ocpX.XX..."
+          echo "Example: mta-operator-fbc-8.3.4-20261123034029.ocp5.0"
+          echo ""
+          echo "Skipping tests to conserve cluster resources."
+          echo "=========================================="
+          exit 1
+        fi
+
+        echo "Detected OCP version: $OCP_VERSION"
+        echo -n "$OCP_VERSION" > $(results.ocpVersion.path)
+        echo ""
+
+        # Check if version is in allowed list
+        if echo ",$ALLOWED_VERSIONS," | grep -q ",$OCP_VERSION,"; then
+          echo "✅ OCP $OCP_VERSION is in allowed list for GA testing"
+          echo "   Pipeline will CONTINUE"
+          echo "true" > $(results.shouldRun.path)
+        else
+          echo ""
+          echo "=========================================="
+          echo "OCP VERSION NOT IN GA TEST LIST"
+          echo "=========================================="
+          echo ""
+          echo "Detected OCP version: $OCP_VERSION"
+          echo "Allowed GA versions:  $ALLOWED_VERSIONS"
+          echo ""
+          echo "This production snapshot targets OCP $OCP_VERSION."
+          echo "GA testing is only performed on: $ALLOWED_VERSIONS"
+          echo ""
+          echo "FBC Image: $FBC_IMAGE"
+          echo "FBC NVR:   $FBC_NVR"
+          echo ""
+          echo "Skipping tests to conserve cluster resources."
+          echo "=========================================="
+          exit 1
+        fi

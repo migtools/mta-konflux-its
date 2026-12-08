@@ -164,9 +164,20 @@ spec:
             VERSION=$(echo "$IMAGE_INFO" | jq -r '.config.config.Labels["version"] // empty' 2>/dev/null)
             RELEASE=$(echo "$IMAGE_INFO" | jq -r '.config.config.Labels["release"] // empty' 2>/dev/null)
 
-            if [ -n "$COMPONENT" ] && [ -n "$VERSION" ] && [ -n "$RELEASE" ]; then
-              BUNDLE_NVR="${COMPONENT}-${VERSION}-${RELEASE}"
-              break
+            if [ -n "$COMPONENT" ] && [ -n "$VERSION" ]; then
+              if echo "$VERSION" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]{8,}'; then
+                SEMANTIC_VERSION=$(echo "$VERSION" | grep -oE '^[0-9]+\.[0-9]+\.[0-9]+')
+                RELEASE_FROM_VERSION=$(echo "$VERSION" | sed "s/^${SEMANTIC_VERSION}\.//")
+                VERSION="$SEMANTIC_VERSION"
+                if [ -z "$RELEASE" ] || [ "$RELEASE" = "1" ]; then
+                  RELEASE="$RELEASE_FROM_VERSION"
+                fi
+              fi
+
+              if [ -n "$RELEASE" ]; then
+                BUNDLE_NVR="${COMPONENT}-${VERSION}-${RELEASE}"
+                break
+              fi
             fi
           fi
         done

@@ -21,8 +21,8 @@ spec:
       description: "Snapshot JSON (contains FBC image reference)"
     - name: allowedOcpVersions
       type: string
-      default: "5.0"
-      description: "Comma-separated list of allowed OCP versions for GA testing (e.g., 5.0)"
+      default: "4.22"
+      description: "Comma-separated list of allowed OCP versions for GA testing (e.g., 4.22)"
 
   results:
     - name: shouldRun

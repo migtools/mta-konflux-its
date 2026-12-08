@@ -72,7 +72,7 @@ spec:
           - name: pathInRepo
             value: tasks/test_metadata.yaml
 
-    # Filter by OCP version - only test OCP 5.0 for GA
+    # Filter by OCP version - only test OCP 4.22 for GA
     - name: filter-ocp-version-ga
       runAfter:
         - parse-metadata
@@ -81,7 +81,7 @@ spec:
         - name: snapshotJson
           value: $(params.SNAPSHOT)
         - name: allowedOcpVersions
-          value: "5.0"
+          value: "4.22"
       taskRef:
         resolver: git
         params:

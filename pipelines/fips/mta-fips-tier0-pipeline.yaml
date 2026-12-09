@@ -1,0 +1,153 @@
+apiVersion: tekton.dev/v1
+kind: Pipeline
+metadata:
+  name: mta-fips-tier0-pipeline
+spec:
+  description: |
+    MTA Tier-0 UI Tests on a FIPS-enabled cluster.
+
+    Installs the MTA operator from an FBC snapshot onto an existing, manually
+    provisioned FIPS-enabled OCPCTL cluster (referenced by cluster ID) and runs
+    the tier-0 UI suite. The cluster is NOT leased or destroyed by this pipeline
+    since it is a persistent, pre-provisioned FIPS cluster.
+
+  params:
+    - name: SNAPSHOT
+      description: Application Snapshot JSON
+      type: string
+    - name: clusterId
+      description: OCPCTL cluster UUID of the pre-provisioned FIPS-enabled cluster
+      type: string
+      default: "d4b410ef-c89c-492e-9042-be9345781349"
+    - name: uiTestBranch
+      description: Branch of mta-tackle2-ui to use for tier-0 tests
+      type: string
+      default: "main"
+
+  results:
+    - name: OPERATOR_NVR
+      description: Operator NVR tested
+      value: $(tasks.extract-operator-nvr.results.operatorNVR)
+    - name: DEPLOYMENT_STATUS
+      description: Operator deployment status
+      value: $(tasks.deploy-operator.results.deploymentStatus)
+    - name: TEST_STATUS
+      description: Tier-0 test result
+      value: $(tasks.run-tier0-tests.results.testStatus)
+
+  tasks:
+    # Parse snapshot metadata
+    - name: parse-metadata
+      params:
+        - name: SNAPSHOT
+          value: $(params.SNAPSHOT)
+      taskRef:
+        resolver: git
+        params:
+          - name: url
+            value: https://github.com/konflux-ci/integration-examples
+          - name: revision
+            value: a1a70b0a1cfc96f5216d472fbd60f6b42780b3e5
+          - name: pathInRepo
+            value: tasks/test_metadata.yaml
+
+    # Extract operator NVR for reporting
+    - name: extract-operator-nvr
+      runAfter:
+        - parse-metadata
+      params:
+        - name: snapshotJson
+          value: $(params.SNAPSHOT)
+        - name: pipelineRunName
+          value: $(context.pipelineRun.name)
+      taskRef:
+        resolver: git
+        params:
+          - name: url
+            value: https://github.com/migtools/mta-konflux-its
+          - name: revision
+            value: main
+          - name: pathInRepo
+            value: tasks/extract-operator-nvr.yaml
+
+    # Verify FBC image is pullable
+    - name: verify-image-pullable
+      runAfter:
+        - extract-operator-nvr
+      params:
+        - name: fbcImage
+          value: $(tasks.parse-metadata.results.component-container-image)
+      taskRef:
+        resolver: git
+        params:
+          - name: url
+            value: https://github.com/migtools/mta-konflux-its
+          - name: revision
+            value: main
+          - name: pathInRepo
+            value: tasks/verify-image-pullable.yaml
+
+    # Cleanup any existing MTA installation on the FIPS cluster
+    - name: cleanup-existing-mta
+      runAfter:
+        - verify-image-pullable
+      params:
+        - name: clusterId
+          value: $(params.clusterId)
+      taskRef:
+        resolver: git
+        params:
+          - name: url
+            value: https://github.com/migtools/mta-konflux-its
+          - name: revision
+            value: main
+          - name: pathInRepo
+            value: tasks/cleanup-mta.yaml
+
+    # Deploy MTA operator onto the FIPS cluster
+    - name: deploy-operator
+      runAfter:
+        - cleanup-existing-mta
+      timeout: 30m
+      params:
+        - name: clusterId
+          value: $(params.clusterId)
+        - name: fbcImage
+          value: $(tasks.parse-metadata.results.component-container-image)
+        - name: snapshotJson
+          value: $(params.SNAPSHOT)
+        - name: agenticEnabled
+          value: "false"
+      taskRef:
+        resolver: git
+        params:
+          - name: url
+            value: https://github.com/migtools/mta-konflux-its
+          - name: revision
+            value: main
+          - name: pathInRepo
+            value: tasks/deploy-mta-operator.yaml
+
+    # Run tier-0 UI tests
+    - name: run-tier0-tests
+      runAfter:
+        - deploy-operator
+      timeout: 1h
+      params:
+        - name: uiRoute
+          value: $(tasks.deploy-operator.results.uiRoute)
+        - name: gitRepository
+          value: https://github.com/migtools/mta-tackle2-ui.git
+        - name: gitBranch
+          value: $(params.uiTestBranch)
+        - name: testTags
+          value: "@tier0"
+      taskRef:
+        resolver: git
+        params:
+          - name: url
+            value: https://github.com/migtools/mta-konflux-its
+          - name: revision
+            value: main
+          - name: pathInRepo
+            value: tasks/run-ui-e2e-tests.yaml

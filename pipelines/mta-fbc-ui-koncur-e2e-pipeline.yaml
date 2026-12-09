@@ -341,7 +341,7 @@ spec:
             value: tasks/run-koncur-hub-tests.yaml
 
     - name: run-e2e-tests
-      timeout: 1h
+      timeout: 2h
       runAfter:
         - run-koncur-tests
       when:

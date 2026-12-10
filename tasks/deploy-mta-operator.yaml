@@ -79,7 +79,7 @@ spec:
 
   steps:
     - name: get-kubeconfig
-      image: registry.access.redhat.com/ubi9/ubi@sha256:e79f79172a6779775e1733cb4f49cd5ef03a0703c68ec46c717f93b9ac4a5e71
+      image: registry.access.redhat.com/ubi9/ubi@sha256:b53a088876cc7b894a4facb45f9e9833bd13f33c017208932ad24d263314c7b9
       volumeMounts:
         - name: credentials
           mountPath: /credentials

@@ -245,8 +245,9 @@ spec:
             exit 0
           fi
 
-          if [ "$STATUS" = "FAILED" ] || [ "$STATUS" = "DESTROY_FAILED" ]; then
+          if [ "$STATUS" = "FAILED" ] || [ "$STATUS" = "DESTROY_FAILED" ] || [ "$STATUS" = "DESTROYING" ] || [ "$STATUS" = "DESTROYED" ]; then
             echo "❌ Cluster reached failure status: $STATUS"
+            echo "   (a cluster that is destroying/destroyed will never reach READY - failing fast)"
             echo ""
             echo "Cluster details:"
             echo "$RESPONSE" | python3 -c "

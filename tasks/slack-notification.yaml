@@ -275,8 +275,8 @@ spec:
         #   entry.1225779636 = Operator NVR
         #   entry.216558415  = OCP Version
         #   entry.1091751887 = UI Test Status
-        #   entry.265208989  = DAST Status
-        #   entry.688082761  = Koncur Status
+        #   entry.265208989  = Koncur Status
+        #   entry.688082761  = DAST Status
         #   entry.1656517269 = ROSA Test Status (empty for UI pipeline)
         #   entry.164203081  = Upgrade (empty for UI pipeline)
         #   entry.67530466   = Pipeline Type
@@ -286,8 +286,8 @@ spec:
           --data-urlencode "entry.1225779636=$OPERATOR_NVR" \
           --data-urlencode "entry.216558415=$OCP_VERSION" \
           --data-urlencode "entry.1091751887=$UI_TEST_RESULT" \
-          --data-urlencode "entry.265208989=$DAST_RESULT" \
-          --data-urlencode "entry.688082761=$KONCUR_RESULT" \
+          --data-urlencode "entry.265208989=$KONCUR_RESULT" \
+          --data-urlencode "entry.688082761=$DAST_RESULT" \
           --data-urlencode "entry.1656517269=" \
           --data-urlencode "entry.164203081=" \
           --data-urlencode "entry.67530466=UI" \

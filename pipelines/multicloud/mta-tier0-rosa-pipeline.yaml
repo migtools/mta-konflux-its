@@ -397,6 +397,8 @@ spec:
       params:
         - name: clusterType
           value: $(params.clusterType)
+        - name: fips
+          value: $(params.fips)
         - name: clusterTypeLabel
           value: $(tasks.map-cluster-config.results.clusterTypeLabel)
         - name: testStatus
@@ -411,12 +413,14 @@ spec:
           value: $(context.pipelineRun.name)
         - name: triggeredBy
           value: "its"
+        - name: fipsFormEntryId
+          value: "entry.251073457"
       taskRef:
         resolver: git
         params:
           - name: url
             value: https://github.com/migtools/mta-konflux-its
           - name: revision
-            value: main
+            value: fix-ocp-version-and-fips-tests
           - name: pathInRepo
             value: tasks/multicloud/slack-notification-tier0.yaml

@@ -17,10 +17,6 @@ spec:
       description: Cluster type to test (aro, rosa, rosa-sts, or ocp-aws)
       type: string
       default: "rosa"
-    - name: fips
-      description: Set to "true" to provision the cluster with FIPS mode enabled and verify it
-      type: string
-      default: "false"
     - name: uiTestBranch
       description: Branch of mta-tackle2-ui to use for tier0 tests (auto-detected from MTA version if empty)
       type: string
@@ -276,8 +272,6 @@ spec:
           value: $(tasks.map-cluster-config.results.version)
         - name: region
           value: $(tasks.map-cluster-config.results.region)
-        - name: fips
-          value: $(params.fips)
         - name: waitTimeout
           value: $(tasks.map-cluster-config.results.waitTimeout)
       taskRef:
@@ -286,39 +280,14 @@ spec:
           - name: url
             value: https://github.com/migtools/mta-konflux-its
           - name: revision
-            value: fix-ocp-version-and-fips-tests
+            value: main
           - name: pathInRepo
             value: tasks/multicloud/ocpctl-provision.yaml
-
-    # Verify FIPS mode is actually enabled (only when fips=true)
-    - name: verify-fips-enabled
-      runAfter:
-        - provision-cluster
-      when:
-        - input: "$(params.fips)"
-          operator: in
-          values: ["true"]
-        - input: "$(tasks.provision-cluster.results.provisionStatus)"
-          operator: in
-          values: ["READY"]
-      params:
-        - name: clusterId
-          value: $(tasks.provision-cluster.results.clusterId)
-      taskRef:
-        resolver: git
-        params:
-          - name: url
-            value: https://github.com/migtools/mta-konflux-its
-          - name: revision
-            value: fix-ocp-version-and-fips-tests
-          - name: pathInRepo
-            value: tasks/fips/verify-fips-enabled.yaml
 
     # Deploy MTA operator (uses multicloud task for ROSA/ARO)
     - name: deploy-operator
       runAfter:
         - provision-cluster
-        - verify-fips-enabled
       when:
         - input: "$(tasks.provision-cluster.results.provisionStatus)"
           operator: in
@@ -397,8 +366,6 @@ spec:
       params:
         - name: clusterType
           value: $(params.clusterType)
-        - name: fips
-          value: $(params.fips)
         - name: clusterTypeLabel
           value: $(tasks.map-cluster-config.results.clusterTypeLabel)
         - name: testStatus
@@ -413,14 +380,12 @@ spec:
           value: $(context.pipelineRun.name)
         - name: triggeredBy
           value: "its"
-        - name: fipsFormEntryId
-          value: "entry.251073457"
       taskRef:
         resolver: git
         params:
           - name: url
             value: https://github.com/migtools/mta-konflux-its
           - name: revision
-            value: fix-ocp-version-and-fips-tests
+            value: main
           - name: pathInRepo
             value: tasks/multicloud/slack-notification-tier0.yaml

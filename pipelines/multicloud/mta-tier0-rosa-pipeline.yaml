@@ -161,7 +161,7 @@ spec:
           - name: url
             value: https://github.com/migtools/mta-konflux-its
           - name: revision
-            value: fix-ocp-version-and-fips-tests
+            value: main
           - name: pathInRepo
             value: tasks/extract-operator-nvr.yaml
 

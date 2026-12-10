@@ -33,6 +33,10 @@ spec:
       type: string
       default: "4.21"
       description: OpenShift version
+    - name: fips
+      type: string
+      default: "false"
+      description: Set to "true" to provision with FIPS mode enabled (adds fips_mode to the payload)
     - name: region
       type: string
       default: "us-east-1"
@@ -129,6 +133,13 @@ spec:
         echo "  cost_center: $(params.costCenter)"
         echo "======================================"
 
+        # Optional FIPS field (install-time setting)
+        FIPS_FIELD=""
+        if [ "$(params.fips)" = "true" ]; then
+          FIPS_FIELD="\"fips_mode\": true,"
+          echo "  fips_mode: true"
+        fi
+
         # Build JSON payload conditionally
         if [ "$(params.clusterType)" = "openshift" ]; then
           PAYLOAD="{
@@ -139,6 +150,7 @@ spec:
             \"profile\": \"$(params.profile)\",
             \"region\": \"$(params.region)\",
             \"base_domain\": \"$(params.baseDomain)\",
+            ${FIPS_FIELD}
             \"owner\": \"$(params.owner)\",
             \"team\": \"$(params.team)\",
             \"cost_center\": \"$(params.costCenter)\"
@@ -151,6 +163,7 @@ spec:
             \"version\": \"$(params.version)\",
             \"profile\": \"$(params.profile)\",
             \"region\": \"$(params.region)\",
+            ${FIPS_FIELD}
             \"owner\": \"$(params.owner)\",
             \"team\": \"$(params.team)\",
             \"cost_center\": \"$(params.costCenter)\"

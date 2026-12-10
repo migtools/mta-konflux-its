@@ -4,27 +4,36 @@ metadata:
   name: mta-fips-tier0-pipeline
 spec:
   description: |
-    MTA Tier-0 UI Tests on a FIPS-enabled cluster.
+    MTA Tier-0 UI Tests on a freshly provisioned FIPS-enabled cluster.
 
-    Installs the MTA operator from an FBC snapshot onto an existing, manually
-    provisioned FIPS-enabled OCPCTL cluster (referenced by cluster ID) and runs
-    the tier-0 UI suite. The cluster is NOT leased or destroyed by this pipeline
-    since it is a persistent, pre-provisioned FIPS cluster.
+    Provisions a FIPS-enabled OpenShift cluster via OCPCTL (fips_mode: true),
+    verifies FIPS is actually enforced, installs the MTA operator from an FBC
+    snapshot, runs the tier-0 UI suite, and destroys the cluster afterwards.
 
   params:
     - name: SNAPSHOT
       description: Application Snapshot JSON
       type: string
-    - name: clusterId
-      description: OCPCTL cluster UUID of the pre-provisioned FIPS-enabled cluster
-      type: string
-      default: "d4b410ef-c89c-492e-9042-be9345781349"
     - name: uiTestBranch
       description: Branch of mta-tackle2-ui to use for tier-0 tests
       type: string
       default: "main"
+    - name: fipsProfile
+      description: OCPCTL profile for the FIPS cluster
+      type: string
+      default: "aws-minimal-ga"
+    - name: ocpVersion
+      description: OpenShift version to provision
+      type: string
+      default: "4.22"
 
   results:
+    - name: CLUSTER_ID
+      description: Provisioned cluster ID
+      value: $(tasks.provision-cluster.results.clusterId)
+    - name: FIPS_STATUS
+      description: FIPS verification result
+      value: $(tasks.verify-fips-enabled.results.fipsStatus)
     - name: OPERATOR_NVR
       description: Operator NVR tested
       value: $(tasks.extract-operator-nvr.results.operatorNVR)
@@ -87,31 +96,67 @@ spec:
           - name: pathInRepo
             value: tasks/verify-image-pullable.yaml
 
-    # Cleanup any existing MTA installation on the FIPS cluster
-    - name: cleanup-existing-mta
+    # Provision a fresh FIPS-enabled cluster via OCPCTL
+    - name: provision-cluster
       runAfter:
         - verify-image-pullable
+      timeout: 2h
       params:
-        - name: clusterId
-          value: $(params.clusterId)
+        - name: clusterName
+          value: $(context.pipelineRun.name)
+        - name: clusterType
+          value: "openshift"
+        - name: platform
+          value: "aws"
+        - name: profile
+          value: $(params.fipsProfile)
+        - name: version
+          value: $(params.ocpVersion)
+        - name: region
+          value: "us-east-1"
+        - name: fips
+          value: "true"
+        - name: waitTimeout
+          value: "6600"
       taskRef:
         resolver: git
         params:
           - name: url
             value: https://github.com/migtools/mta-konflux-its
           - name: revision
-            value: main
+            value: fix-ocp-version-and-fips-tests
           - name: pathInRepo
-            value: tasks/cleanup-mta.yaml
+            value: tasks/multicloud/ocpctl-provision.yaml
+
+    # Verify the provisioned cluster actually has FIPS mode enabled (fail fast)
+    - name: verify-fips-enabled
+      runAfter:
+        - provision-cluster
+      when:
+        - input: "$(tasks.provision-cluster.results.provisionStatus)"
+          operator: in
+          values: ["READY"]
+      params:
+        - name: clusterId
+          value: $(tasks.provision-cluster.results.clusterId)
+      taskRef:
+        resolver: git
+        params:
+          - name: url
+            value: https://github.com/migtools/mta-konflux-its
+          - name: revision
+            value: fix-ocp-version-and-fips-tests
+          - name: pathInRepo
+            value: tasks/fips/verify-fips-enabled.yaml
 
     # Deploy MTA operator onto the FIPS cluster
     - name: deploy-operator
       runAfter:
-        - cleanup-existing-mta
+        - verify-fips-enabled
       timeout: 30m
       params:
         - name: clusterId
-          value: $(params.clusterId)
+          value: $(tasks.provision-cluster.results.clusterId)
         - name: fbcImage
           value: $(tasks.parse-metadata.results.component-container-image)
         - name: snapshotJson
@@ -151,3 +196,22 @@ spec:
             value: main
           - name: pathInRepo
             value: tasks/run-ui-e2e-tests.yaml
+
+  finally:
+    # Destroy the provisioned FIPS cluster
+    - name: destroy-cluster
+      timeout: 30m
+      params:
+        - name: clusterId
+          value: $(tasks.provision-cluster.results.clusterId)
+        - name: clusterName
+          value: $(context.pipelineRun.name)
+      taskRef:
+        resolver: git
+        params:
+          - name: url
+            value: https://github.com/migtools/mta-konflux-its
+          - name: revision
+            value: main
+          - name: pathInRepo
+            value: tasks/ocpctl-cleanup.yaml

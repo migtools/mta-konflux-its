@@ -26,6 +26,10 @@ spec:
       description: OpenShift version to provision
       type: string
       default: "4.22"
+    - name: allowedDays
+      description: Days of week to run (comma-separated, e.g. "Monday"; "all" to run every day)
+      type: string
+      default: "Monday"
 
   results:
     - name: CLUSTER_ID
@@ -45,6 +49,44 @@ spec:
       value: $(tasks.run-tier0-tests.results.testStatus)
 
   tasks:
+    # Only run on the allowed day(s) of the week
+    - name: check-day-of-week
+      params:
+        - name: allowedDays
+          value: $(params.allowedDays)
+      taskSpec:
+        params:
+          - name: allowedDays
+            type: string
+        results:
+          - name: shouldRun
+            description: "true if the pipeline should run today, false to skip"
+        steps:
+          - name: check
+            image: registry.access.redhat.com/ubi9/ubi:9.5
+            script: |
+              #!/bin/bash
+              set -euo pipefail
+
+              ALLOWED_DAYS='$(params.allowedDays)'
+              CURRENT_DAY=$(date +%A)
+
+              echo "Current day: $CURRENT_DAY | Allowed: $ALLOWED_DAYS"
+
+              if [ "$ALLOWED_DAYS" = "all" ]; then
+                echo "✅ Running (allowed every day)"
+                echo -n "true" > $(results.shouldRun.path)
+                exit 0
+              fi
+
+              if echo ",$ALLOWED_DAYS," | grep -qi ",$CURRENT_DAY,"; then
+                echo "✅ Running ($CURRENT_DAY is allowed)"
+                echo -n "true" > $(results.shouldRun.path)
+              else
+                echo "⏭️  Skipping ($CURRENT_DAY not in: $ALLOWED_DAYS)"
+                echo -n "false" > $(results.shouldRun.path)
+              fi
+
     # Parse snapshot metadata
     - name: parse-metadata
       params:
@@ -60,10 +102,29 @@ spec:
           - name: pathInRepo
             value: tasks/test_metadata.yaml
 
+    # Only run FIPS tests on OCP 4.22 snapshots (matches the 4.22 cluster we provision)
+    - name: filter-ocp-version
+      runAfter:
+        - parse-metadata
+      params:
+        - name: pipelineRunName
+          value: $(context.pipelineRun.name)
+        - name: allowedOcpVersions
+          value: "4.22"
+      taskRef:
+        resolver: git
+        params:
+          - name: url
+            value: https://github.com/migtools/mta-konflux-its
+          - name: revision
+            value: main
+          - name: pathInRepo
+            value: tasks/filter-ocp-version.yaml
+
     # Extract operator NVR for reporting
     - name: extract-operator-nvr
       runAfter:
-        - parse-metadata
+        - filter-ocp-version
       params:
         - name: snapshotJson
           value: $(params.SNAPSHOT)
@@ -96,10 +157,14 @@ spec:
           - name: pathInRepo
             value: tasks/verify-image-pullable.yaml
 
-    # Provision a fresh FIPS-enabled cluster via OCPCTL
+    # Provision a fresh FIPS-enabled cluster via OCPCTL (only on the allowed day)
     - name: provision-cluster
       runAfter:
         - verify-image-pullable
+      when:
+        - input: "$(tasks.check-day-of-week.results.shouldRun)"
+          operator: in
+          values: ["true"]
       timeout: 2h
       params:
         - name: clusterName
@@ -215,3 +280,34 @@ spec:
             value: main
           - name: pathInRepo
             value: tasks/ocpctl-cleanup.yaml
+
+    # Report FIPS result to Slack + spreadsheet (only once the cluster was provisioned)
+    - name: send-fips-notification
+      when:
+        - input: "$(tasks.provision-cluster.results.provisionStatus)"
+          operator: in
+          values: ["READY"]
+      params:
+        - name: verifyFipsStatus
+          value: "$(tasks.verify-fips-enabled.status)"
+        - name: testStatus
+          value: "$(tasks.run-tier0-tests.status)"
+        - name: operatorNVR
+          value: "$(tasks.extract-operator-nvr.results.operatorNVR)"
+        - name: ocpVersion
+          value: "$(params.ocpVersion)"
+        - name: snapshotJson
+          value: "$(params.SNAPSHOT)"
+        - name: pipelineRunName
+          value: "$(context.pipelineRun.name)"
+        - name: testBranch
+          value: "$(params.uiTestBranch)"
+      taskRef:
+        resolver: git
+        params:
+          - name: url
+            value: https://github.com/migtools/mta-konflux-its
+          - name: revision
+            value: fix-ocp-version-and-fips-tests
+          - name: pathInRepo
+            value: tasks/fips/slack-notification-fips.yaml

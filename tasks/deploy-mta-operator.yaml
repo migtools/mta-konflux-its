@@ -393,6 +393,15 @@ spec:
           provider_nodejs_container_limits_memory: 512Mi
           provider_nodejs_container_requests_memory: 512Mi
           hub_bucket_volume_size: "25Gi"
+          # Persistent Maven/dependency cache shared by analysis task pods.
+          # rwx_supported makes the operator create the cache PVC and the hub
+          # mount it in every task pod instead of an emptyDir, so Maven
+          # plugins/dependencies are downloaded once per cluster, not once per
+          # task (Maven Central rate-limits the pool's shared egress IP, MTA-8723).
+          # ReadWriteOnce is safe here only because the leased clusters are
+          # single-node: every task pod runs on the same node as the volume.
+          rwx_supported: "true"
+          cache_data_volume_claim_mode: ReadWriteOnce
           cache_data_volume_size: "25Gi"
           feature_auth_required: "true"
           agentic_enabled: $(params.agenticEnabled)

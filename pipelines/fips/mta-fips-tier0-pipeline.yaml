@@ -1,0 +1,313 @@
+apiVersion: tekton.dev/v1
+kind: Pipeline
+metadata:
+  name: mta-fips-tier0-pipeline
+spec:
+  description: |
+    MTA Tier-0 UI Tests on a freshly provisioned FIPS-enabled cluster.
+
+    Provisions a FIPS-enabled OpenShift cluster via OCPCTL (fips_mode: true),
+    verifies FIPS is actually enforced, installs the MTA operator from an FBC
+    snapshot, runs the tier-0 UI suite, and destroys the cluster afterwards.
+
+  params:
+    - name: SNAPSHOT
+      description: Application Snapshot JSON
+      type: string
+    - name: uiTestBranch
+      description: Branch of mta-tackle2-ui to use for tier-0 tests
+      type: string
+      default: "main"
+    - name: fipsProfile
+      description: OCPCTL profile for the FIPS cluster
+      type: string
+      default: "aws-minimal-ga"
+    - name: ocpVersion
+      description: OpenShift version to provision
+      type: string
+      default: "4.22"
+    - name: allowedDays
+      description: Days of week to run (comma-separated, e.g. "Monday"; "all" to run every day)
+      type: string
+      default: "Monday"
+
+  results:
+    - name: CLUSTER_ID
+      description: Provisioned cluster ID
+      value: $(tasks.provision-cluster.results.clusterId)
+    - name: FIPS_STATUS
+      description: FIPS verification result
+      value: $(tasks.verify-fips-enabled.results.fipsStatus)
+    - name: OPERATOR_NVR
+      description: Operator NVR tested
+      value: $(tasks.extract-operator-nvr.results.operatorNVR)
+    - name: DEPLOYMENT_STATUS
+      description: Operator deployment status
+      value: $(tasks.deploy-operator.results.deploymentStatus)
+    - name: TEST_STATUS
+      description: Tier-0 test result
+      value: $(tasks.run-tier0-tests.results.testStatus)
+
+  tasks:
+    # Only run on the allowed day(s) of the week
+    - name: check-day-of-week
+      params:
+        - name: allowedDays
+          value: $(params.allowedDays)
+      taskSpec:
+        params:
+          - name: allowedDays
+            type: string
+        results:
+          - name: shouldRun
+            description: "true if the pipeline should run today, false to skip"
+        steps:
+          - name: check
+            image: registry.access.redhat.com/ubi9/ubi:9.5
+            script: |
+              #!/bin/bash
+              set -euo pipefail
+
+              ALLOWED_DAYS='$(params.allowedDays)'
+              CURRENT_DAY=$(date +%A)
+
+              echo "Current day: $CURRENT_DAY | Allowed: $ALLOWED_DAYS"
+
+              if [ "$ALLOWED_DAYS" = "all" ]; then
+                echo "✅ Running (allowed every day)"
+                echo -n "true" > $(results.shouldRun.path)
+                exit 0
+              fi
+
+              if echo ",$ALLOWED_DAYS," | grep -qi ",$CURRENT_DAY,"; then
+                echo "✅ Running ($CURRENT_DAY is allowed)"
+                echo -n "true" > $(results.shouldRun.path)
+              else
+                echo "⏭️  Skipping ($CURRENT_DAY not in: $ALLOWED_DAYS)"
+                echo -n "false" > $(results.shouldRun.path)
+              fi
+
+    # Parse snapshot metadata
+    - name: parse-metadata
+      params:
+        - name: SNAPSHOT
+          value: $(params.SNAPSHOT)
+      taskRef:
+        resolver: git
+        params:
+          - name: url
+            value: https://github.com/konflux-ci/integration-examples
+          - name: revision
+            value: a1a70b0a1cfc96f5216d472fbd60f6b42780b3e5
+          - name: pathInRepo
+            value: tasks/test_metadata.yaml
+
+    # Only run FIPS tests on OCP 4.22 snapshots (matches the 4.22 cluster we provision)
+    - name: filter-ocp-version
+      runAfter:
+        - parse-metadata
+      params:
+        - name: pipelineRunName
+          value: $(context.pipelineRun.name)
+        - name: allowedOcpVersions
+          value: "4.22"
+      taskRef:
+        resolver: git
+        params:
+          - name: url
+            value: https://github.com/migtools/mta-konflux-its
+          - name: revision
+            value: main
+          - name: pathInRepo
+            value: tasks/filter-ocp-version.yaml
+
+    # Extract operator NVR for reporting
+    - name: extract-operator-nvr
+      runAfter:
+        - filter-ocp-version
+      params:
+        - name: snapshotJson
+          value: $(params.SNAPSHOT)
+        - name: pipelineRunName
+          value: $(context.pipelineRun.name)
+      taskRef:
+        resolver: git
+        params:
+          - name: url
+            value: https://github.com/migtools/mta-konflux-its
+          - name: revision
+            value: main
+          - name: pathInRepo
+            value: tasks/extract-operator-nvr.yaml
+
+    # Verify FBC image is pullable
+    - name: verify-image-pullable
+      runAfter:
+        - extract-operator-nvr
+      params:
+        - name: fbcImage
+          value: $(tasks.parse-metadata.results.component-container-image)
+      taskRef:
+        resolver: git
+        params:
+          - name: url
+            value: https://github.com/migtools/mta-konflux-its
+          - name: revision
+            value: main
+          - name: pathInRepo
+            value: tasks/verify-image-pullable.yaml
+
+    # Provision a fresh FIPS-enabled cluster via OCPCTL (only on the allowed day)
+    - name: provision-cluster
+      runAfter:
+        - verify-image-pullable
+      when:
+        - input: "$(tasks.check-day-of-week.results.shouldRun)"
+          operator: in
+          values: ["true"]
+      timeout: 2h
+      params:
+        - name: clusterName
+          value: $(context.pipelineRun.name)
+        - name: clusterType
+          value: "openshift"
+        - name: platform
+          value: "aws"
+        - name: profile
+          value: $(params.fipsProfile)
+        - name: version
+          value: $(params.ocpVersion)
+        - name: region
+          value: "us-east-1"
+        - name: fips
+          value: "true"
+        - name: waitTimeout
+          value: "3600"
+      taskRef:
+        resolver: git
+        params:
+          - name: url
+            value: https://github.com/migtools/mta-konflux-its
+          - name: revision
+            value: fix-ocp-version-and-fips-tests
+          - name: pathInRepo
+            value: tasks/multicloud/ocpctl-provision.yaml
+
+    # Verify the provisioned cluster actually has FIPS mode enabled (fail fast)
+    - name: verify-fips-enabled
+      runAfter:
+        - provision-cluster
+      when:
+        - input: "$(tasks.provision-cluster.results.provisionStatus)"
+          operator: in
+          values: ["READY"]
+      params:
+        - name: clusterId
+          value: $(tasks.provision-cluster.results.clusterId)
+      taskRef:
+        resolver: git
+        params:
+          - name: url
+            value: https://github.com/migtools/mta-konflux-its
+          - name: revision
+            value: fix-ocp-version-and-fips-tests
+          - name: pathInRepo
+            value: tasks/fips/verify-fips-enabled.yaml
+
+    # Deploy MTA operator onto the FIPS cluster
+    - name: deploy-operator
+      runAfter:
+        - verify-fips-enabled
+      timeout: 30m
+      params:
+        - name: clusterId
+          value: $(tasks.provision-cluster.results.clusterId)
+        - name: fbcImage
+          value: $(tasks.parse-metadata.results.component-container-image)
+        - name: snapshotJson
+          value: $(params.SNAPSHOT)
+        - name: agenticEnabled
+          value: "false"
+      taskRef:
+        resolver: git
+        params:
+          - name: url
+            value: https://github.com/migtools/mta-konflux-its
+          - name: revision
+            value: main
+          - name: pathInRepo
+            value: tasks/deploy-mta-operator.yaml
+
+    # Run tier-0 UI tests
+    - name: run-tier0-tests
+      runAfter:
+        - deploy-operator
+      timeout: 1h
+      params:
+        - name: uiRoute
+          value: $(tasks.deploy-operator.results.uiRoute)
+        - name: gitRepository
+          value: https://github.com/migtools/mta-tackle2-ui.git
+        - name: gitBranch
+          value: $(params.uiTestBranch)
+        - name: testTags
+          value: "@tier0"
+      taskRef:
+        resolver: git
+        params:
+          - name: url
+            value: https://github.com/migtools/mta-konflux-its
+          - name: revision
+            value: main
+          - name: pathInRepo
+            value: tasks/run-ui-e2e-tests.yaml
+
+  finally:
+    # Destroy the provisioned FIPS cluster
+    - name: destroy-cluster
+      timeout: 30m
+      params:
+        - name: clusterId
+          value: $(tasks.provision-cluster.results.clusterId)
+        - name: clusterName
+          value: $(context.pipelineRun.name)
+      taskRef:
+        resolver: git
+        params:
+          - name: url
+            value: https://github.com/migtools/mta-konflux-its
+          - name: revision
+            value: main
+          - name: pathInRepo
+            value: tasks/ocpctl-cleanup.yaml
+
+    # Report FIPS result to Slack + spreadsheet (only once the cluster was provisioned)
+    - name: send-fips-notification
+      when:
+        - input: "$(tasks.provision-cluster.results.provisionStatus)"
+          operator: in
+          values: ["READY"]
+      params:
+        - name: verifyFipsStatus
+          value: "$(tasks.verify-fips-enabled.status)"
+        - name: testStatus
+          value: "$(tasks.run-tier0-tests.status)"
+        - name: operatorNVR
+          value: "$(tasks.extract-operator-nvr.results.operatorNVR)"
+        - name: ocpVersion
+          value: "$(params.ocpVersion)"
+        - name: snapshotJson
+          value: "$(params.SNAPSHOT)"
+        - name: pipelineRunName
+          value: "$(context.pipelineRun.name)"
+        - name: testBranch
+          value: "$(params.uiTestBranch)"
+      taskRef:
+        resolver: git
+        params:
+          - name: url
+            value: https://github.com/migtools/mta-konflux-its
+          - name: revision
+            value: fix-ocp-version-and-fips-tests
+          - name: pathInRepo
+            value: tasks/fips/slack-notification-fips.yaml

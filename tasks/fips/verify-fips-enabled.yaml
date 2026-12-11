@@ -1,0 +1,118 @@
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: verify-fips-enabled
+  labels:
+    app.kubernetes.io/version: "0.1"
+  annotations:
+    tekton.dev/pipelines.minVersion: "0.12.1"
+    tekton.dev/categories: Testing
+    tekton.dev/tags: fips,verification,security
+    tekton.dev/displayName: "Verify FIPS Mode Enabled"
+spec:
+  description: >-
+    Verify that the target cluster has FIPS mode enabled, both at install time
+    (install-config fips: true) and at the kernel level on every node
+    (/proc/sys/crypto/fips_enabled == 1). Fails the pipeline if FIPS is not
+    enforced so tests never run on a non-FIPS cluster by mistake.
+
+  params:
+    - name: clusterId
+      type: string
+      description: OCPCTL cluster UUID (used to download kubeconfig)
+    - name: ocpctlUrl
+      type: string
+      default: "https://ocpctl.apps.cnv2.engineering.redhat.com/api/v1"
+      description: OCPCTL API base URL
+    - name: ocpctlSecretName
+      type: string
+      default: "ocpctl-ci-key"
+      description: Name of the Kubernetes Secret containing the OCPCTL API key
+
+  results:
+    - name: fipsStatus
+      description: FIPS verification result (ENABLED or DISABLED)
+
+  steps:
+    - name: verify-fips
+      image: registry.access.redhat.com/ubi9/ubi:9.5
+      env:
+        - name: OCPCTL_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: $(params.ocpctlSecretName)
+              key: api-key
+      script: |
+        #!/bin/bash
+        set -euo pipefail
+
+        if ! command -v oc &> /dev/null; then
+          echo "Installing oc CLI..."
+          curl -sL https://mirror.openshift.com/pub/openshift-v4/clients/ocp/stable/openshift-client-linux.tar.gz | tar -xzf - -C /usr/local/bin oc
+          chmod +x /usr/local/bin/oc
+        fi
+
+        OCPCTL_URL="$(params.ocpctlUrl)"
+        CLUSTER_ID="$(params.clusterId)"
+
+        echo "Downloading kubeconfig for cluster: $CLUSTER_ID"
+        curl -s --insecure -o /tmp/kubeconfig \
+          -H "Authorization: Bearer $OCPCTL_API_KEY" \
+          "$OCPCTL_URL/clusters/$CLUSTER_ID/kubeconfig"
+
+        if [ ! -s /tmp/kubeconfig ]; then
+          echo "❌ Failed to download kubeconfig"
+          echo -n "DISABLED" > $(results.fipsStatus.path)
+          exit 1
+        fi
+        export KUBECONFIG=/tmp/kubeconfig
+
+        echo ""
+        echo "============================================"
+        echo "FIPS Verification"
+        echo "Cluster API: $(oc whoami --show-server 2>/dev/null || echo unknown)"
+        echo "============================================"
+
+        echo ""
+        echo "--- 1. Install-config FIPS intent ---"
+        INSTALL_CONFIG=$(oc get cm cluster-config-v1 -n kube-system -o jsonpath='{.data.install-config}' 2>/dev/null || echo "")
+        INSTALL_FIPS=$(echo "$INSTALL_CONFIG" | grep -iE '^\s*fips:' | head -1 | awk '{print $2}' || echo "")
+        echo "install-config fips: ${INSTALL_FIPS:-<not set>}"
+
+        echo ""
+        echo "--- 2. Kernel-level FIPS on each node (/proc/sys/crypto/fips_enabled) ---"
+        ALL_ENABLED=true
+        NODES=$(oc get nodes -o name 2>/dev/null)
+        if [ -z "$NODES" ]; then
+          echo "❌ Could not list nodes"
+          echo -n "DISABLED" > $(results.fipsStatus.path)
+          exit 1
+        fi
+
+        for NODE in $NODES; do
+          FLAG=$(oc debug "$NODE" -- chroot /host cat /proc/sys/crypto/fips_enabled 2>/dev/null | tr -d '[:space:]' || echo "")
+          if [ "$FLAG" = "1" ]; then
+            echo "  ✅ $NODE: fips_enabled=1"
+          else
+            echo "  ❌ $NODE: fips_enabled=${FLAG:-unknown}"
+            ALL_ENABLED=false
+          fi
+        done
+
+        echo ""
+        echo "============================================"
+        if [ "$ALL_ENABLED" = "true" ] && [ "$INSTALL_FIPS" = "true" ]; then
+          echo "✅ FIPS is ENABLED (install-config + all nodes)"
+          echo "============================================"
+          echo -n "ENABLED" > $(results.fipsStatus.path)
+          exit 0
+        else
+          echo "❌ FIPS is NOT fully enabled"
+          echo "   install-config fips: ${INSTALL_FIPS:-<not set>} (expected: true)"
+          echo "   all nodes fips_enabled=1: $ALL_ENABLED"
+          echo ""
+          echo "Refusing to run FIPS tests on a non-FIPS cluster."
+          echo "============================================"
+          echo -n "DISABLED" > $(results.fipsStatus.path)
+          exit 1
+        fi

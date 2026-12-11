@@ -146,12 +146,18 @@ spec:
         for REGISTRY_URL in "registry.stage.redhat.io" "registry.redhat.io"; do
           TEST_IMAGE="${BUNDLE_IMAGE//registry.redhat.io/$REGISTRY_URL}"
 
+          IMAGE_RC=0
           IMAGE_INFO=$(oc image info "$TEST_IMAGE" \
             --filter-by-os linux/amd64 \
             $REGISTRY_CONFIG_ARG \
-            -o json 2>&1)
+            -o json 2>&1) || IMAGE_RC=$?
 
-          if [ $? -eq 0 ]; then
+          if [ "$IMAGE_RC" -ne 0 ]; then
+            echo "  registry $REGISTRY_URL: not accessible, trying next"
+            continue
+          fi
+
+          if true; then
             # Try to get NVR from label
             BUNDLE_NVR=$(echo "$IMAGE_INFO" | jq -r '.config.config.Labels["com.redhat.art.nvr"] // empty' 2>/dev/null || echo "")
 

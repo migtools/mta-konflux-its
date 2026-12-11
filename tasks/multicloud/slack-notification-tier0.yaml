@@ -181,8 +181,8 @@ spec:
         #   entry.1225779636 = Operator NVR
         #   entry.216558415  = OCP Version
         #   entry.1091751887 = UI Test Status (empty for ROSA)
-        #   entry.265208989  = DAST Status (empty for ROSA)
-        #   entry.688082761  = Koncur Status (empty for ROSA)
+        #   entry.265208989  = Koncur Status (empty for ROSA)
+        #   entry.688082761  = DAST Status (empty for ROSA)
         #   entry.1656517269 = ROSA Test Status
         #   entry.164203081  = Upgrade (empty for ROSA)
         #   entry.67530466   = Pipeline Type

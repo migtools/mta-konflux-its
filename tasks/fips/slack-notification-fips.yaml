@@ -1,0 +1,172 @@
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: slack-notification-fips
+  labels:
+    app.kubernetes.io/version: "0.1"
+  annotations:
+    tekton.dev/pipelines.minVersion: "0.12.1"
+    tekton.dev/categories: Notification
+    tekton.dev/tags: slack,notification,fips
+    tekton.dev/displayName: "Send Slack Notification for FIPS Tier-0 Tests"
+spec:
+  description: >-
+    Send FIPS tier-0 test results to Slack and log to the results spreadsheet.
+    Reports FIPS = PASSED when the cluster was verified FIPS-enabled and tier-0
+    tests passed, otherwise FAILED.
+
+  params:
+    - name: verifyFipsStatus
+      type: string
+      description: Status of the verify-fips-enabled task (Succeeded/Failed/None)
+    - name: testStatus
+      type: string
+      description: Status of the tier-0 test task (Succeeded/Failed/None)
+    - name: operatorNVR
+      type: string
+      default: "unknown"
+      description: Operator NVR tested
+    - name: ocpVersion
+      type: string
+      default: "N/A"
+      description: OpenShift version of the provisioned FIPS cluster
+    - name: snapshotJson
+      type: string
+      description: Snapshot JSON
+    - name: pipelineRunName
+      type: string
+      description: Name of the pipeline run
+    - name: testBranch
+      type: string
+      default: "main"
+      description: UI test branch used
+    - name: slackWebhookSecretName
+      type: string
+      default: "slack-webhook-multicloud"
+      description: Name of the Kubernetes Secret containing the Slack webhook URL
+    - name: slackWebhookSecretKey
+      type: string
+      default: "url"
+      description: Key in the secret containing the webhook URL
+    - name: formUrl
+      type: string
+      default: "https://docs.google.com/forms/d/e/1FAIpQLScYB7pB54BpPjOkcbkQI9x3kWDk8isGw9i99rc1810ApqqBCg/formResponse"
+      description: Google Form submission URL for logging to spreadsheet
+
+  steps:
+    - name: send-notification
+      image: registry.access.redhat.com/ubi9/ubi:9.5
+      env:
+        - name: SLACK_WEBHOOK_URL
+          valueFrom:
+            secretKeyRef:
+              name: $(params.slackWebhookSecretName)
+              key: $(params.slackWebhookSecretKey)
+      script: |
+        #!/bin/bash
+        set -euo pipefail
+
+        VERIFY_FIPS_STATUS="$(params.verifyFipsStatus)"
+        TEST_STATUS="$(params.testStatus)"
+        OPERATOR_NVR="$(params.operatorNVR)"
+        OCP_VERSION="$(params.ocpVersion)"
+        SNAPSHOT_JSON='$(params.snapshotJson)'
+        PIPELINE_RUN="$(params.pipelineRunName)"
+        TEST_BRANCH="$(params.testBranch)"
+
+        if ! command -v oc &> /dev/null; then
+          echo "Installing oc CLI..."
+          curl -sL https://mirror.openshift.com/pub/openshift-v4/clients/ocp/stable/openshift-client-linux.tar.gz | tar -xzf - -C /usr/local/bin oc
+          chmod +x /usr/local/bin/oc
+        fi
+
+        # Resolve snapshot name from the pipelineRun label, fall back to application name
+        SNAPSHOT_NAME=$(oc get pipelinerun "$PIPELINE_RUN" -o jsonpath='{.metadata.labels.appstudio\.openshift\.io/snapshot}' 2>/dev/null || true)
+        if [ -z "$SNAPSHOT_NAME" ]; then
+          SNAPSHOT_NAME=$(echo "$SNAPSHOT_JSON" | grep -o '"application":"[^"]*"' | cut -d'"' -f4)
+        fi
+        [ -z "$SNAPSHOT_NAME" ] && SNAPSHOT_NAME="unknown"
+
+        # FIPS result: PASSED only if FIPS was verified enabled AND tier-0 passed
+        if [ "$VERIFY_FIPS_STATUS" = "Succeeded" ] && [ "$TEST_STATUS" = "Succeeded" ]; then
+          FIPS_RESULT="PASSED"
+        else
+          FIPS_RESULT="FAILED"
+        fi
+
+        echo "FIPS tier-0 notification"
+        echo "  Snapshot: $SNAPSHOT_NAME"
+        echo "  Operator NVR: $OPERATOR_NVR"
+        echo "  OCP Version: $OCP_VERSION"
+        echo "  FIPS verify: $VERIFY_FIPS_STATUS | tier-0: $TEST_STATUS -> FIPS = $FIPS_RESULT"
+
+        APPLICATION_NAME=$(echo "$SNAPSHOT_JSON" | grep -o '"application":"[^"]*"' | cut -d'"' -f4)
+        [ -z "$APPLICATION_NAME" ] && APPLICATION_NAME="unknown"
+        PIPELINE_LINK="https://konflux-ui.apps.kflux-ocp-p01.7ayg.p1.openshiftapps.com/ns/art-mta-tenant/applications/$APPLICATION_NAME/pipelineruns/$PIPELINE_RUN"
+
+        MESSAGE=$(cat <<EOF
+        {
+          "snapshot": "$SNAPSHOT_NAME",
+          "nvr": "$OPERATOR_NVR",
+          "ocp_version": "$OCP_VERSION",
+          "fips": "$FIPS_RESULT",
+          "test_status": "$FIPS_RESULT",
+          "test_branch": "$TEST_BRANCH",
+          "pipeline": "$PIPELINE_LINK"
+        }
+        EOF
+        )
+
+        if ! command -v curl &> /dev/null; then
+          microdnf install -y curl
+        fi
+
+        echo "Sending notification to Slack..."
+        HTTP_CODE=$(curl -X POST -H 'Content-type: application/json' \
+          --data "$MESSAGE" -w "%{http_code}" -o /tmp/slack-response.txt \
+          "$SLACK_WEBHOOK_URL")
+        if [ "$HTTP_CODE" = "200" ]; then
+          echo "✅ Slack notification sent"
+        else
+          echo "⚠️ Slack notification failed (HTTP $HTTP_CODE)"
+          cat /tmp/slack-response.txt 2>/dev/null || true
+        fi
+
+        echo ""
+        echo "Logging to Google Spreadsheet..."
+        FORM_URL="$(params.formUrl)"
+
+        # Sheet uses Pass/Fail; the result goes in the UI Test Status column and
+        # Pipeline Type = FIPS distinguishes it as a FIPS tier-0 run.
+        SHEET_RESULT=$(if [ "$FIPS_RESULT" = "PASSED" ]; then echo "Pass"; else echo "Fail"; fi)
+
+        # Google Form entry IDs:
+        #   entry.1093581803 = Snapshot
+        #   entry.1225779636 = Operator NVR
+        #   entry.216558415  = OCP Version
+        #   entry.1091751887 = UI Test Status (FIPS tier-0 result)
+        #   entry.265208989  = Koncur Status (empty for FIPS)
+        #   entry.688082761  = DAST Status (empty for FIPS)
+        #   entry.1656517269 = ROSA Test Status (empty for FIPS)
+        #   entry.164203081  = Upgrade (empty for FIPS)
+        #   entry.67530466   = Pipeline Type (FIPS)
+
+        FORM_HTTP_CODE=$(curl -X POST \
+          --data-urlencode "entry.1093581803=$SNAPSHOT_NAME" \
+          --data-urlencode "entry.1225779636=$OPERATOR_NVR" \
+          --data-urlencode "entry.216558415=$OCP_VERSION" \
+          --data-urlencode "entry.1091751887=$SHEET_RESULT" \
+          --data-urlencode "entry.265208989=" \
+          --data-urlencode "entry.688082761=" \
+          --data-urlencode "entry.1656517269=" \
+          --data-urlencode "entry.164203081=" \
+          --data-urlencode "entry.67530466=FIPS" \
+          -w "%{http_code}" -o /tmp/form-response.txt -s --max-time 30 \
+          "$FORM_URL")
+
+        if [ "$FORM_HTTP_CODE" = "200" ]; then
+          echo "✅ Results logged to spreadsheet"
+        else
+          echo "⚠️ Spreadsheet logging failed (HTTP $FORM_HTTP_CODE)"
+          cat /tmp/form-response.txt 2>/dev/null || true
+        fi

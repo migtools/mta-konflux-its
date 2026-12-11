@@ -33,6 +33,10 @@ spec:
       type: string
       default: "4.21"
       description: OpenShift version
+    - name: fips
+      type: string
+      default: "false"
+      description: Set to "true" to provision with FIPS mode enabled (adds fips_mode to the payload)
     - name: region
       type: string
       default: "us-east-1"
@@ -129,6 +133,13 @@ spec:
         echo "  cost_center: $(params.costCenter)"
         echo "======================================"
 
+        # Optional FIPS field (install-time setting)
+        FIPS_FIELD=""
+        if [ "$(params.fips)" = "true" ]; then
+          FIPS_FIELD="\"fips_mode\": true,"
+          echo "  fips_mode: true"
+        fi
+
         # Build JSON payload conditionally
         if [ "$(params.clusterType)" = "openshift" ]; then
           PAYLOAD="{
@@ -139,6 +150,7 @@ spec:
             \"profile\": \"$(params.profile)\",
             \"region\": \"$(params.region)\",
             \"base_domain\": \"$(params.baseDomain)\",
+            ${FIPS_FIELD}
             \"owner\": \"$(params.owner)\",
             \"team\": \"$(params.team)\",
             \"cost_center\": \"$(params.costCenter)\"
@@ -151,6 +163,7 @@ spec:
             \"version\": \"$(params.version)\",
             \"profile\": \"$(params.profile)\",
             \"region\": \"$(params.region)\",
+            ${FIPS_FIELD}
             \"owner\": \"$(params.owner)\",
             \"team\": \"$(params.team)\",
             \"cost_center\": \"$(params.costCenter)\"
@@ -206,6 +219,8 @@ spec:
         TIMEOUT=$(params.waitTimeout)
         INTERVAL=30
         ELAPSED=0
+        UNKNOWN_COUNT=0
+        MAX_UNKNOWN=5   # exit after this many consecutive UNKNOWN polls (server down / unreachable)
 
         echo "Waiting for cluster $CLUSTER_ID to reach READY (timeout: ${TIMEOUT}s)..."
 
@@ -226,14 +241,27 @@ spec:
 
           echo "Status: $STATUS ($ELAPSED/${TIMEOUT}s)"
 
+          # Bail out if the API keeps returning UNKNOWN (OCPCTL down / unreachable)
+          if [ "$STATUS" = "UNKNOWN" ]; then
+            UNKNOWN_COUNT=$((UNKNOWN_COUNT + 1))
+            if [ "$UNKNOWN_COUNT" -ge "$MAX_UNKNOWN" ]; then
+              echo "❌ Cluster status UNKNOWN for $UNKNOWN_COUNT consecutive checks - OCPCTL unreachable or cluster state lost."
+              echo -n "FAILED" > $(results.provisionStatus.path)
+              exit 1
+            fi
+          else
+            UNKNOWN_COUNT=0
+          fi
+
           if [ "$STATUS" = "READY" ]; then
             echo "✅ Cluster is READY"
             echo -n "READY" > $(results.provisionStatus.path)
             exit 0
           fi
 
-          if [ "$STATUS" = "FAILED" ] || [ "$STATUS" = "DESTROY_FAILED" ]; then
+          if [ "$STATUS" = "FAILED" ] || [ "$STATUS" = "DESTROY_FAILED" ] || [ "$STATUS" = "DESTROYING" ] || [ "$STATUS" = "DESTROYED" ]; then
             echo "❌ Cluster reached failure status: $STATUS"
+            echo "   (a cluster that is destroying/destroyed will never reach READY - failing fast)"
             echo ""
             echo "Cluster details:"
             echo "$RESPONSE" | python3 -c "

@@ -219,6 +219,8 @@ spec:
         TIMEOUT=$(params.waitTimeout)
         INTERVAL=30
         ELAPSED=0
+        UNKNOWN_COUNT=0
+        MAX_UNKNOWN=5   # exit after this many consecutive UNKNOWN polls (server down / unreachable)
 
         echo "Waiting for cluster $CLUSTER_ID to reach READY (timeout: ${TIMEOUT}s)..."
 
@@ -238,6 +240,18 @@ spec:
         " || echo "UNKNOWN")
 
           echo "Status: $STATUS ($ELAPSED/${TIMEOUT}s)"
+
+          # Bail out if the API keeps returning UNKNOWN (OCPCTL down / unreachable)
+          if [ "$STATUS" = "UNKNOWN" ]; then
+            UNKNOWN_COUNT=$((UNKNOWN_COUNT + 1))
+            if [ "$UNKNOWN_COUNT" -ge "$MAX_UNKNOWN" ]; then
+              echo "❌ Cluster status UNKNOWN for $UNKNOWN_COUNT consecutive checks - OCPCTL unreachable or cluster state lost."
+              echo -n "FAILED" > $(results.provisionStatus.path)
+              exit 1
+            fi
+          else
+            UNKNOWN_COUNT=0
+          fi
 
           if [ "$STATUS" = "READY" ]; then
             echo "✅ Cluster is READY"

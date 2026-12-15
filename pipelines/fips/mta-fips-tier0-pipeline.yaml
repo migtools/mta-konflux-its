@@ -21,7 +21,7 @@ spec:
     - name: fipsProfile
       description: OCPCTL profile for the FIPS cluster
       type: string
-      default: "aws-minimal-ga"
+      default: "aws-sno-ga"
     - name: ocpVersion
       description: OpenShift version to provision
       type: string

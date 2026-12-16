@@ -271,6 +271,19 @@ spec:
         }
 
         FBC_IMAGE="$(params.fbcImage)"
+
+        # The Snapshot points at the private ocp-art-tenant/art-images repo; ART
+        # mirrors the identical digest to the public ocp-art-tenant/art-fbc repo
+        # after conforma passes. Use art-fbc (same @sha256) so the CatalogSource
+        # can pull it without art-images credentials.
+        if [[ "$FBC_IMAGE" == *"/ocp-art-tenant/art-images@"* ]]; then
+          ART_FBC_IMAGE="${FBC_IMAGE/\/ocp-art-tenant\/art-images@/\/ocp-art-tenant\/art-fbc@}"
+          echo "Rewriting FBC image art-images → art-fbc (same digest)"
+          echo "  from: $FBC_IMAGE"
+          echo "  to:   $ART_FBC_IMAGE"
+          FBC_IMAGE="$ART_FBC_IMAGE"
+        fi
+
         PACKAGE_NAME="$(params.packageName)"
         CHANNEL_NAME="$(params.channelName)"
         NAMESPACE="$(params.operatorNamespace)"

@@ -41,33 +41,54 @@ spec:
           FBC_IMAGE="$STAGE_IMAGE"
         fi
 
-        # Use skopeo inspect to verify image is accessible
-        # --retry-times=3: retry on transient network errors
-        # --no-tags: don't list all tags (faster)
-        echo ""
-        echo "Running: skopeo inspect --retry-times=3 docker://$FBC_IMAGE"
-        if INSPECT_OUTPUT=$(skopeo inspect --retry-times=3 --no-tags "docker://$FBC_IMAGE" 2>&1); then
-          echo "✓ Image is pullable"
-
-          # Extract digest for result (parse JSON without jq using grep/sed)
-          DIGEST=$(echo "$INSPECT_OUTPUT" | grep -o '"Digest":"[^"]*"' | head -1 | cut -d'"' -f4 || echo "unknown")
-          echo "Digest: $DIGEST"
-          echo "$DIGEST" > $(results.imageDigest.path)
-          echo "PASSED" > $(results.verificationStatus.path)
-        else
-          echo "✗ Failed to inspect image"
-          echo ""
-          echo "Error output:"
-          echo "$INSPECT_OUTPUT"
-          echo ""
-          echo "========================================="
-          echo "PRE-FLIGHT CHECK FAILED"
-          echo "The FBC image is not pullable from registry.stage.redhat.io"
-          echo "Verify that:"
-          echo "  1. The image exists in the stage registry"
-          echo "  2. Registry credentials are configured correctly"
-          echo "  3. The image reference is correct"
-          echo "========================================="
-          echo "FAILED" > $(results.verificationStatus.path)
-          exit 1
+        # ART now builds FBCs into the private ocp-art-tenant/art-images repo and
+        # mirrors the identical digest to the public ocp-art-tenant/art-fbc repo
+        # once the conforma ITS passes. The Snapshot points at art-images (not
+        # anonymously pullable), so rewrite to art-fbc (same @sha256) which is public.
+        if [[ "$FBC_IMAGE" == *"/ocp-art-tenant/art-images@"* ]]; then
+          ART_FBC_IMAGE="${FBC_IMAGE/\/ocp-art-tenant\/art-images@/\/ocp-art-tenant\/art-fbc@}"
+          echo "INFO: Rewriting art-images → art-fbc (same digest)"
+          echo "Original: $FBC_IMAGE"
+          echo "art-fbc:  $ART_FBC_IMAGE"
+          FBC_IMAGE="$ART_FBC_IMAGE"
         fi
+
+        # Inspect the image. The art-fbc mirror lands only after the conforma ITS
+        # finishes, so poll (bounded) to tolerate mirror lag rather than failing
+        # on the first miss.
+        MAX_WAIT=300   # seconds
+        INTERVAL=15
+        ELAPSED=0
+        INSPECT_OUTPUT=""
+        while true; do
+          echo ""
+          echo "Running: skopeo inspect --retry-times=3 docker://$FBC_IMAGE ($ELAPSED/${MAX_WAIT}s)"
+          if INSPECT_OUTPUT=$(skopeo inspect --retry-times=3 --no-tags "docker://$FBC_IMAGE" 2>&1); then
+            echo "✓ Image is pullable"
+            DIGEST=$(echo "$INSPECT_OUTPUT" | grep -o '"Digest":"[^"]*"' | head -1 | cut -d'"' -f4 || echo "unknown")
+            echo "Digest: $DIGEST"
+            echo "$DIGEST" > $(results.imageDigest.path)
+            echo "PASSED" > $(results.verificationStatus.path)
+            break
+          fi
+
+          if [ $ELAPSED -ge $MAX_WAIT ]; then
+            echo "✗ Failed to inspect image after ${MAX_WAIT}s"
+            echo ""
+            echo "Error output:"
+            echo "$INSPECT_OUTPUT"
+            echo ""
+            echo "========================================="
+            echo "PRE-FLIGHT CHECK FAILED"
+            echo "The FBC image is not pullable."
+            echo "If this is an art-fbc image, the conforma mirror may not have"
+            echo "completed, or the image reference is incorrect."
+            echo "========================================="
+            echo "FAILED" > $(results.verificationStatus.path)
+            exit 1
+          fi
+
+          echo "  not available yet (mirror lag?), retrying in ${INTERVAL}s..."
+          sleep $INTERVAL
+          ELAPSED=$((ELAPSED + INTERVAL))
+        done

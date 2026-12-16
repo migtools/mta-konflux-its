@@ -121,7 +121,7 @@ spec:
           - name: url
             value: https://github.com/migtools/mta-konflux-its
           - name: revision
-            value: fix-fbc-art-images-to-art-fbc
+            value: main
           - name: pathInRepo
             value: tasks/extract-operator-nvr.yaml
 
@@ -137,7 +137,7 @@ spec:
           - name: url
             value: https://github.com/migtools/mta-konflux-its
           - name: revision
-            value: fix-fbc-art-images-to-art-fbc
+            value: main
           - name: pathInRepo
             value: tasks/verify-image-pullable.yaml
 
@@ -214,7 +214,7 @@ spec:
           - name: url
             value: https://github.com/migtools/mta-konflux-its
           - name: revision
-            value: fix-fbc-art-images-to-art-fbc
+            value: main
           - name: pathInRepo
             value: tasks/deploy-mta-operator.yaml
 

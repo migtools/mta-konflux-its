@@ -186,7 +186,7 @@ spec:
         - name: fips
           value: "true"
         - name: waitTimeout
-          value: "3600"
+          value: "6600"
       taskRef:
         resolver: git
         params:

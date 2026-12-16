@@ -63,7 +63,6 @@ spec:
         MAX_WAIT=300
         INTERVAL=15
         ELAPSED=0
-        API_READY=false
         while true; do
           HTTP_CODE=$(curl -s --insecure -o /tmp/kubeconfig -w "%{http_code}" \
             -H "Authorization: Bearer $OCPCTL_API_KEY" \
@@ -74,7 +73,6 @@ spec:
           if [ "$HTTP_CODE" = "200" ] && grep -q "apiVersion" /tmp/kubeconfig 2>/dev/null; then
             # Valid kubeconfig retrieved - probe the API.
             if oc get nodes >/dev/null 2>&1; then
-              API_READY=true
               echo "  cluster API is reachable"
               break
             else
@@ -102,10 +100,6 @@ spec:
         oc get nodes 2>&1 | head
         echo "============================================"
 
-        # On OpenShift, FIPS is set at install time and is immutable: if the
-        # install-config reports fips: true, the cluster is FIPS-enforced on every
-        # node. This reliably distinguishes a real FIPS cluster (self-managed
-        # OpenShift) from a non-FIPS one (e.g. ROSA, which lacks fips: true here).
         echo ""
         echo "--- Install-config FIPS check ---"
         INSTALL_CONFIG=$(oc get cm cluster-config-v1 -n kube-system -o jsonpath='{.data.install-config}' 2>/dev/null || echo "")

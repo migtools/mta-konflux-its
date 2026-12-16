@@ -108,6 +108,7 @@ spec:
         {
           "snapshot": "$SNAPSHOT_NAME",
           "nvr": "$OPERATOR_NVR",
+          "cluster_type": "N/A",
           "ocp_version": "$OCP_VERSION",
           "fips": "$FIPS_RESULT",
           "test_status": "$FIPS_RESULT",

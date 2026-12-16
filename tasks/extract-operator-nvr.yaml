@@ -12,8 +12,8 @@ metadata:
 spec:
   description: >-
     Extract operator NVR from FBC snapshot using Konflux-attached related-images artifact.
-    Uses oras to discover and pull the related-images.json artifact, then inspects the
-    bundle image for the com.redhat.art.nvr label (bundle metadata NVR).
+    Reads the operator bundle pullspec from the FBC image's com.redhat.art.bundle.pullspec
+    label, then inspects the bundle image for the com.redhat.art.nvr label (bundle metadata NVR).
 
   params:
     - name: snapshotJson
@@ -65,13 +65,6 @@ spec:
           chmod +x /usr/local/bin/jq
         fi
 
-        if ! command -v oras &> /dev/null; then
-          ORAS_VERSION="1.2.0"
-          curl -sL "https://github.com/oras-project/oras/releases/download/v${ORAS_VERSION}/oras_${ORAS_VERSION}_linux_amd64.tar.gz" | \
-            tar -xz -C /usr/local/bin oras
-          chmod +x /usr/local/bin/oras
-        fi
-
         # Get snapshot name from current PipelineRun label
         PIPELINERUN_NAME="$(params.pipelineRunName)"
 
@@ -93,8 +86,8 @@ spec:
 
         # The Snapshot points at the private ocp-art-tenant/art-images repo; ART
         # mirrors the identical digest to the public ocp-art-tenant/art-fbc repo
-        # after conforma passes. Use art-fbc (same @sha256) so oras can read it
-        # without art-images credentials.
+        # after conforma passes. Use art-fbc (same @sha256) so oc image info can
+        # read it without art-images credentials.
         if [[ "$FBC_IMAGE" == *"/ocp-art-tenant/art-images@"* ]]; then
           ART_FBC_IMAGE="${FBC_IMAGE/\/ocp-art-tenant\/art-images@/\/ocp-art-tenant\/art-fbc@}"
           echo "Rewriting FBC image art-images → art-fbc (same digest)"
@@ -104,46 +97,30 @@ spec:
         echo "Snapshot: $SNAPSHOT_NAME"
         echo "FBC image: $FBC_IMAGE"
 
-        # Discover and pull related-images artifact
-        echo "Discovering related-images artifact..."
-        RELATED_IMAGES_DIGEST=$(oras discover --format json "$FBC_IMAGE" 2>/dev/null | \
-          jq -r '.manifests[]? | select(.annotations.attachedMediaType == "application/vnd.konflux-ci.attached-artifact.related-images+json") | .digest' || echo "")
-
-        if [ -z "$RELATED_IMAGES_DIGEST" ]; then
-          echo "ERROR: No related-images artifact found (not a Konflux CI build?)"
+        # Read the operator bundle pullspec from the FBC image label.
+        # ART sets com.redhat.art.bundle.pullspec in the FBC image config, so it is
+        # part of the image itself and is always present on the mirrored art-fbc
+        # image. (The related-images OCI artifact is a separate referrer that is
+        # mirrored inconsistently/with lag, which made oras discover flaky.)
+        echo "Reading bundle pullspec from FBC image label..."
+        FBC_RC=0
+        FBC_INFO=$(oc image info "$FBC_IMAGE" --filter-by-os linux/amd64 -o json 2>&1) || FBC_RC=$?
+        if [ "$FBC_RC" -ne 0 ]; then
+          echo "ERROR: Could not inspect FBC image: $FBC_IMAGE"
+          echo "$FBC_INFO" | head -c 300
           echo "unknown" > $(results.operatorNVR.path)
           exit 0
         fi
 
-        echo "Related-images artifact: $RELATED_IMAGES_DIGEST"
-
-        WORK_DIR="/tmp/related-images-$$"
-        mkdir -p "$WORK_DIR"
-        cd "$WORK_DIR"
-
-        FBC_REPO=$(echo "$FBC_IMAGE" | sed 's/@sha256:.*//' | sed 's/:.*$//')
-        oras pull "${FBC_REPO}@${RELATED_IMAGES_DIGEST}" 2>&1 | grep -E "Downloaded|Pulled"
-
-        if [ ! -f "related-images.json" ]; then
-          echo "ERROR: Failed to pull related-images.json"
-          cd /
-          rm -rf "$WORK_DIR"
-          echo "unknown" > $(results.operatorNVR.path)
-          exit 0
-        fi
-
-        # Find bundle image
-        BUNDLE_IMAGE=$(cat related-images.json | \
-          jq -r '.[]' | \
-          grep -i "operator.*bundle\|bundle.*operator" | head -1 || echo "")
+        BUNDLE_IMAGE=$(echo "$FBC_INFO" | jq -r '.config.config.Labels["com.redhat.art.bundle.pullspec"] // empty' 2>/dev/null || echo "")
 
         if [ -z "$BUNDLE_IMAGE" ]; then
-          echo "ERROR: No bundle image found in related-images"
-          cd /
-          rm -rf "$WORK_DIR"
+          echo "ERROR: FBC image has no com.redhat.art.bundle.pullspec label"
           echo "unknown" > $(results.operatorNVR.path)
           exit 0
         fi
+
+        echo "Bundle pullspec: $BUNDLE_IMAGE"
 
         # Inspect bundle for NVR
         REGISTRY_CONFIG_ARG=""
@@ -197,9 +174,6 @@ spec:
             fi
           fi
         done
-
-        cd /
-        rm -rf "$WORK_DIR"
 
         if [ -z "$BUNDLE_NVR" ]; then
           echo "ERROR: Could not extract or construct bundle NVR"

@@ -54,23 +54,52 @@ spec:
 
         OCPCTL_URL="$(params.ocpctlUrl)"
         CLUSTER_ID="$(params.clusterId)"
-
-        echo "Downloading kubeconfig for cluster: $CLUSTER_ID"
-        curl -s --insecure -o /tmp/kubeconfig \
-          -H "Authorization: Bearer $OCPCTL_API_KEY" \
-          "$OCPCTL_URL/clusters/$CLUSTER_ID/kubeconfig"
-
-        if [ ! -s /tmp/kubeconfig ]; then
-          echo "❌ Failed to download kubeconfig"
-          echo -n "DISABLED" > $(results.fipsStatus.path)
-          exit 1
-        fi
         export KUBECONFIG=/tmp/kubeconfig
+
+        # Download the kubeconfig and wait for the cluster API to actually respond.
+        # OCPCTL can report READY slightly before the kubeconfig/API is usable, so
+        # retry (bounded) and log diagnostics at each step rather than failing fast.
+        echo "Fetching kubeconfig + waiting for cluster API (cluster: $CLUSTER_ID)"
+        MAX_WAIT=300
+        INTERVAL=15
+        ELAPSED=0
+        API_READY=false
+        while true; do
+          HTTP_CODE=$(curl -s --insecure -o /tmp/kubeconfig -w "%{http_code}" \
+            -H "Authorization: Bearer $OCPCTL_API_KEY" \
+            "$OCPCTL_URL/clusters/$CLUSTER_ID/kubeconfig" || echo "000")
+          KC_SIZE=$(wc -c < /tmp/kubeconfig 2>/dev/null || echo 0)
+          echo "[$ELAPSED/${MAX_WAIT}s] kubeconfig download: HTTP=$HTTP_CODE size=${KC_SIZE}B"
+
+          if [ "$HTTP_CODE" = "200" ] && grep -q "apiVersion" /tmp/kubeconfig 2>/dev/null; then
+            # Valid kubeconfig retrieved - probe the API.
+            if oc get nodes >/dev/null 2>&1; then
+              API_READY=true
+              echo "  cluster API is reachable"
+              break
+            else
+              echo "  kubeconfig looks valid but 'oc get nodes' not ready yet"
+            fi
+          else
+            # Not a kubeconfig (likely an OCPCTL 'not ready' error JSON) - log the body (no secrets in an error).
+            echo "  not a usable kubeconfig yet; response head: $(head -c 200 /tmp/kubeconfig 2>/dev/null | tr -d '\n')"
+          fi
+
+          if [ $ELAPSED -ge $MAX_WAIT ]; then
+            echo "❌ Cluster API not reachable after ${MAX_WAIT}s (HTTP=$HTTP_CODE)"
+            echo -n "DISABLED" > $(results.fipsStatus.path)
+            exit 1
+          fi
+          sleep $INTERVAL
+          ELAPSED=$((ELAPSED + INTERVAL))
+        done
 
         echo ""
         echo "============================================"
         echo "FIPS Verification"
         echo "Cluster API: $(oc whoami --show-server 2>/dev/null || echo unknown)"
+        echo "Nodes:"
+        oc get nodes 2>&1 | head
         echo "============================================"
 
         echo ""
@@ -90,11 +119,13 @@ spec:
         fi
 
         for NODE in $NODES; do
-          FLAG=$(oc debug "$NODE" -- chroot /host cat /proc/sys/crypto/fips_enabled 2>/dev/null | tr -d '[:space:]' || echo "")
+          # Capture stderr so debug-pod failures (image pull, RBAC, timeout) are visible.
+          FLAG=$(timeout 150 oc debug "$NODE" -- chroot /host cat /proc/sys/crypto/fips_enabled 2>/tmp/debug.err | tr -d '[:space:]' || echo "")
           if [ "$FLAG" = "1" ]; then
             echo "  ✅ $NODE: fips_enabled=1"
           else
             echo "  ❌ $NODE: fips_enabled=${FLAG:-unknown}"
+            echo "     oc debug stderr: $(tr -d '\n' < /tmp/debug.err 2>/dev/null | head -c 300)"
             ALL_ENABLED=false
           fi
         done

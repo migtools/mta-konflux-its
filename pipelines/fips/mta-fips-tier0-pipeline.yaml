@@ -30,6 +30,10 @@ spec:
       description: Days of week to run (comma-separated, e.g. "Monday"; "all" to run every day)
       type: string
       default: "Monday"
+    - name: skipDestroy
+      description: Set to "true" to keep the provisioned cluster after the run (for debugging)
+      type: string
+      default: "false"
 
   results:
     - name: CLUSTER_ID
@@ -263,8 +267,12 @@ spec:
             value: tasks/run-ui-e2e-tests.yaml
 
   finally:
-    # Destroy the provisioned FIPS cluster
+    # Destroy the provisioned FIPS cluster (skipped when skipDestroy=true, for debugging)
     - name: destroy-cluster
+      when:
+        - input: "$(params.skipDestroy)"
+          operator: notin
+          values: ["true"]
       timeout: 30m
       params:
         - name: clusterId

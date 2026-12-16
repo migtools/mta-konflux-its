@@ -30,10 +30,6 @@ spec:
       description: Days of week to run (comma-separated, e.g. "Monday"; "all" to run every day)
       type: string
       default: "Monday"
-    - name: skipDestroy
-      description: Set to "true" to keep the provisioned cluster after the run (for debugging)
-      type: string
-      default: "false"
 
   results:
     - name: CLUSTER_ID
@@ -193,7 +189,7 @@ spec:
           - name: url
             value: https://github.com/migtools/mta-konflux-its
           - name: revision
-            value: fix-ocp-version-and-fips-tests
+            value: main
           - name: pathInRepo
             value: tasks/multicloud/ocpctl-provision.yaml
 
@@ -214,7 +210,7 @@ spec:
           - name: url
             value: https://github.com/migtools/mta-konflux-its
           - name: revision
-            value: fix-ocp-version-and-fips-tests
+            value: main
           - name: pathInRepo
             value: tasks/fips/verify-fips-enabled.yaml
 
@@ -267,12 +263,8 @@ spec:
             value: tasks/run-ui-e2e-tests.yaml
 
   finally:
-    # Destroy the provisioned FIPS cluster (skipped when skipDestroy=true, for debugging)
+    # Destroy the provisioned FIPS cluster
     - name: destroy-cluster
-      when:
-        - input: "$(params.skipDestroy)"
-          operator: notin
-          values: ["true"]
       timeout: 30m
       params:
         - name: clusterId
@@ -316,6 +308,6 @@ spec:
           - name: url
             value: https://github.com/migtools/mta-konflux-its
           - name: revision
-            value: fix-ocp-version-and-fips-tests
+            value: main
           - name: pathInRepo
             value: tasks/fips/slack-notification-fips.yaml

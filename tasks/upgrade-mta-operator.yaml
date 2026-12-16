@@ -178,6 +178,16 @@ spec:
         NAMESPACE="$(params.operatorNamespace)"
         SNAPSHOT_JSON='$(params.snapshotJson)'
 
+        # The Snapshot points at the private ocp-art-tenant/art-images repo; ART
+        # mirrors the identical digest to the public ocp-art-tenant/art-fbc repo
+        # after conforma passes. Use art-fbc (same @sha256) so the target
+        # CatalogSource can pull it without art-images credentials.
+        if [[ "$FBC_IMAGE" == *"/ocp-art-tenant/art-images@"* ]]; then
+          ART_FBC_IMAGE="${FBC_IMAGE/\/ocp-art-tenant\/art-images@/\/ocp-art-tenant\/art-fbc@}"
+          echo "Rewriting FBC image art-images → art-fbc (same digest)"
+          FBC_IMAGE="$ART_FBC_IMAGE"
+        fi
+
         echo "======================================"
         echo "MTA Upgrade: $SOURCE_VERSION → $TARGET_VERSION"
         echo "======================================"

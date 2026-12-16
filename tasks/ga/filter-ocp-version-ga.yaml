@@ -75,6 +75,15 @@ spec:
           exit 1
         fi
 
+        # The Snapshot may point at the private ocp-art-tenant/art-images repo; ART
+        # mirrors the identical digest to the public ocp-art-tenant/art-fbc repo
+        # after conforma passes. Use art-fbc (same @sha256) so 'oc image info' can
+        # read the labels without art-images credentials.
+        if [[ "$FBC_IMAGE" == *"/ocp-art-tenant/art-images@"* ]]; then
+          FBC_IMAGE="${FBC_IMAGE/\/ocp-art-tenant\/art-images@/\/ocp-art-tenant\/art-fbc@}"
+          echo "Rewriting FBC image art-images → art-fbc (same digest)"
+        fi
+
         echo "FBC Image: $FBC_IMAGE"
         echo ""
 

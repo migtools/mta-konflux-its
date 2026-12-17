@@ -1,0 +1,336 @@
+apiVersion: tekton.dev/v1
+kind: Pipeline
+metadata:
+  name: mta-unified-fbc-e2e-pipeline
+spec:
+  description: |
+    E2E tests for a unified FBC that contains two MTA versions (8.2.4 in the
+    stable-v8.2 channel and 8.3.5 in the stable-v8.3 channel).
+
+    Two independent lanes run in parallel, each leasing its own pool cluster:
+      - 8.2 lane: deploy MTA from stable-v8.2 -> UI tier-0 + Koncur hub tests
+      - 8.3 lane: deploy MTA from stable-v8.3 -> UI tier-0 + Koncur hub tests
+    Each channel contains a single version, so installing the channel head
+    installs exactly that version. Clusters are released in finally.
+
+  params:
+    - name: SNAPSHOT
+      description: Application Snapshot JSON (unified FBC component image)
+      type: string
+    - name: poolName
+      description: OCPCTL cluster pool to lease from
+      type: string
+      default: "ci-sno-pool-1"
+    # --- 8.2 lane ---
+    - name: v82Channel
+      description: OLM channel for the 8.2 version
+      type: string
+      default: "stable-v8.2"
+    - name: v82TestBranch
+      description: mta-tackle2-ui / koncur branch for 8.2 tests
+      type: string
+      default: "release-0.10"
+    # --- 8.3 lane ---
+    - name: v83Channel
+      description: OLM channel for the 8.3 version
+      type: string
+      default: "stable-v8.3"
+    - name: v83TestBranch
+      description: mta-tackle2-ui / koncur branch for 8.3 tests
+      type: string
+      default: "release-0.11"
+
+  results:
+    - name: V82_DEPLOY
+      value: $(tasks.deploy-82.results.deploymentStatus)
+    - name: V82_CSV
+      value: $(tasks.deploy-82.results.csvName)
+    - name: V82_UI
+      value: $(tasks.ui-82.results.testStatus)
+    - name: V82_KONCUR
+      value: $(tasks.koncur-82.results.testStatus)
+    - name: V83_DEPLOY
+      value: $(tasks.deploy-83.results.deploymentStatus)
+    - name: V83_CSV
+      value: $(tasks.deploy-83.results.csvName)
+    - name: V83_UI
+      value: $(tasks.ui-83.results.testStatus)
+    - name: V83_KONCUR
+      value: $(tasks.koncur-83.results.testStatus)
+
+  tasks:
+    # ---- shared: parse + verify the unified FBC ----
+    - name: parse-metadata
+      params:
+        - name: SNAPSHOT
+          value: $(params.SNAPSHOT)
+      taskRef:
+        resolver: git
+        params:
+          - name: url
+            value: https://github.com/konflux-ci/integration-examples
+          - name: revision
+            value: a1a70b0a1cfc96f5216d472fbd60f6b42780b3e5
+          - name: pathInRepo
+            value: tasks/test_metadata.yaml
+
+    - name: verify-image-pullable
+      runAfter:
+        - parse-metadata
+      params:
+        - name: fbcImage
+          value: $(tasks.parse-metadata.results.component-container-image)
+      taskRef:
+        resolver: git
+        params:
+          - name: url
+            value: https://github.com/migtools/mta-konflux-its
+          - name: revision
+            value: main
+          - name: pathInRepo
+            value: tasks/verify-image-pullable.yaml
+
+    # ============ 8.2 LANE ============
+    - name: lease-82
+      runAfter:
+        - verify-image-pullable
+      params:
+        - name: poolName
+          value: $(params.poolName)
+        - name: leaseDuration
+          value: "4"
+        - name: purpose
+          value: "MTA unified FBC - 8.2 lane"
+      taskRef:
+        resolver: git
+        params:
+          - name: url
+            value: https://github.com/migtools/mta-konflux-its
+          - name: revision
+            value: main
+          - name: pathInRepo
+            value: tasks/ocpctl-pool-lease.yaml
+
+    - name: cleanup-82
+      runAfter:
+        - lease-82
+      params:
+        - name: clusterId
+          value: $(tasks.lease-82.results.clusterId)
+      taskRef:
+        resolver: git
+        params:
+          - name: url
+            value: https://github.com/migtools/mta-konflux-its
+          - name: revision
+            value: main
+          - name: pathInRepo
+            value: tasks/cleanup-mta.yaml
+
+    - name: deploy-82
+      runAfter:
+        - cleanup-82
+      timeout: 30m
+      params:
+        - name: clusterId
+          value: $(tasks.lease-82.results.clusterId)
+        - name: fbcImage
+          value: $(tasks.parse-metadata.results.component-container-image)
+        - name: snapshotJson
+          value: $(params.SNAPSHOT)
+        - name: channelName
+          value: $(params.v82Channel)
+        - name: agenticEnabled
+          value: "false"
+      taskRef:
+        resolver: git
+        params:
+          - name: url
+            value: https://github.com/migtools/mta-konflux-its
+          - name: revision
+            value: main
+          - name: pathInRepo
+            value: tasks/deploy-mta-operator.yaml
+
+    - name: ui-82
+      runAfter:
+        - deploy-82
+      timeout: 1h
+      params:
+        - name: uiRoute
+          value: $(tasks.deploy-82.results.uiRoute)
+        - name: gitRepository
+          value: https://github.com/migtools/mta-tackle2-ui.git
+        - name: gitBranch
+          value: $(params.v82TestBranch)
+        - name: testTags
+          value: "@tier0"
+      taskRef:
+        resolver: git
+        params:
+          - name: url
+            value: https://github.com/migtools/mta-konflux-its
+          - name: revision
+            value: main
+          - name: pathInRepo
+            value: tasks/run-ui-e2e-tests.yaml
+
+    - name: koncur-82
+      runAfter:
+        - ui-82
+      timeout: 30m
+      params:
+        - name: uiRoute
+          value: $(tasks.deploy-82.results.uiRoute)
+        - name: koncurBranch
+          value: $(params.v82TestBranch)
+      taskRef:
+        resolver: git
+        params:
+          - name: url
+            value: https://github.com/migtools/mta-konflux-its
+          - name: revision
+            value: main
+          - name: pathInRepo
+            value: tasks/run-koncur-hub-tests.yaml
+
+    # ============ 8.3 LANE ============
+    - name: lease-83
+      runAfter:
+        - verify-image-pullable
+      params:
+        - name: poolName
+          value: $(params.poolName)
+        - name: leaseDuration
+          value: "4"
+        - name: purpose
+          value: "MTA unified FBC - 8.3 lane"
+      taskRef:
+        resolver: git
+        params:
+          - name: url
+            value: https://github.com/migtools/mta-konflux-its
+          - name: revision
+            value: main
+          - name: pathInRepo
+            value: tasks/ocpctl-pool-lease.yaml
+
+    - name: cleanup-83
+      runAfter:
+        - lease-83
+      params:
+        - name: clusterId
+          value: $(tasks.lease-83.results.clusterId)
+      taskRef:
+        resolver: git
+        params:
+          - name: url
+            value: https://github.com/migtools/mta-konflux-its
+          - name: revision
+            value: main
+          - name: pathInRepo
+            value: tasks/cleanup-mta.yaml
+
+    - name: deploy-83
+      runAfter:
+        - cleanup-83
+      timeout: 30m
+      params:
+        - name: clusterId
+          value: $(tasks.lease-83.results.clusterId)
+        - name: fbcImage
+          value: $(tasks.parse-metadata.results.component-container-image)
+        - name: snapshotJson
+          value: $(params.SNAPSHOT)
+        - name: channelName
+          value: $(params.v83Channel)
+        - name: agenticEnabled
+          value: "false"
+      taskRef:
+        resolver: git
+        params:
+          - name: url
+            value: https://github.com/migtools/mta-konflux-its
+          - name: revision
+            value: main
+          - name: pathInRepo
+            value: tasks/deploy-mta-operator.yaml
+
+    - name: ui-83
+      runAfter:
+        - deploy-83
+      timeout: 1h
+      params:
+        - name: uiRoute
+          value: $(tasks.deploy-83.results.uiRoute)
+        - name: gitRepository
+          value: https://github.com/migtools/mta-tackle2-ui.git
+        - name: gitBranch
+          value: $(params.v83TestBranch)
+        - name: testTags
+          value: "@tier0"
+      taskRef:
+        resolver: git
+        params:
+          - name: url
+            value: https://github.com/migtools/mta-konflux-its
+          - name: revision
+            value: main
+          - name: pathInRepo
+            value: tasks/run-ui-e2e-tests.yaml
+
+    - name: koncur-83
+      runAfter:
+        - ui-83
+      timeout: 30m
+      params:
+        - name: uiRoute
+          value: $(tasks.deploy-83.results.uiRoute)
+        - name: koncurBranch
+          value: $(params.v83TestBranch)
+      taskRef:
+        resolver: git
+        params:
+          - name: url
+            value: https://github.com/migtools/mta-konflux-its
+          - name: revision
+            value: main
+          - name: pathInRepo
+            value: tasks/run-koncur-hub-tests.yaml
+
+  finally:
+    - name: release-82
+      when:
+        - input: "$(tasks.lease-82.status)"
+          operator: in
+          values: ["Succeeded"]
+      params:
+        - name: clusterId
+          value: $(tasks.lease-82.results.clusterId)
+      taskRef:
+        resolver: git
+        params:
+          - name: url
+            value: https://github.com/migtools/mta-konflux-its
+          - name: revision
+            value: main
+          - name: pathInRepo
+            value: tasks/ocpctl-pool-release.yaml
+
+    - name: release-83
+      when:
+        - input: "$(tasks.lease-83.status)"
+          operator: in
+          values: ["Succeeded"]
+      params:
+        - name: clusterId
+          value: $(tasks.lease-83.results.clusterId)
+      taskRef:
+        resolver: git
+        params:
+          - name: url
+            value: https://github.com/migtools/mta-konflux-its
+          - name: revision
+            value: main
+          - name: pathInRepo
+            value: tasks/ocpctl-pool-release.yaml

@@ -114,12 +114,24 @@ spec:
         # Construct Konflux UI link
         PIPELINE_LINK="https://konflux-ui.apps.kflux-ocp-p01.7ayg.p1.openshiftapps.com/ns/art-mta-tenant/pipelineruns/$PIPELINE_RUN"
 
+        # ROSA runs do not use FIPS and do not report an OCP version to Slack.
+        # Keep the separately detected OCP version below for spreadsheet logging.
+        if [ "$CLUSTER_TYPE" = "rosa" ]; then
+          SLACK_FIPS="N/A"
+          SLACK_OCP_VERSION="N/A"
+        else
+          SLACK_FIPS=""
+          SLACK_OCP_VERSION=""
+        fi
+
         # Construct tier0 notification message
         MESSAGE=$(cat <<EOF
         {
           "snapshot": "$SNAPSHOT",
           "nvr": "$OPERATOR_NVR",
           "cluster_type": "$CLUSTER_TYPE_LABEL",
+          "ocp_version": "$SLACK_OCP_VERSION",
+          "fips": "$SLACK_FIPS",
           "test_status": "$STATUS_EMOJI $STATUS_TEXT",
           "triggered_by": "$TRIGGERED_BY",
           "pipeline": "$PIPELINE_LINK"

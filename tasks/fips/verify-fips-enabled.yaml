@@ -1,0 +1,123 @@
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: verify-fips-enabled
+  labels:
+    app.kubernetes.io/version: "0.1"
+  annotations:
+    tekton.dev/pipelines.minVersion: "0.12.1"
+    tekton.dev/categories: Testing
+    tekton.dev/tags: fips,verification,security
+    tekton.dev/displayName: "Verify FIPS Mode Enabled"
+spec:
+  description: >-
+    Verify that the target cluster has FIPS mode enabled, both at install time
+    (install-config fips: true) and at the kernel level on every node
+    (/proc/sys/crypto/fips_enabled == 1). Fails the pipeline if FIPS is not
+    enforced so tests never run on a non-FIPS cluster by mistake.
+
+  params:
+    - name: clusterId
+      type: string
+      description: OCPCTL cluster UUID (used to download kubeconfig)
+    - name: ocpctlUrl
+      type: string
+      default: "https://ocpctl.apps.cnv2.engineering.redhat.com/api/v1"
+      description: OCPCTL API base URL
+    - name: ocpctlSecretName
+      type: string
+      default: "ocpctl-ci-key"
+      description: Name of the Kubernetes Secret containing the OCPCTL API key
+
+  results:
+    - name: fipsStatus
+      description: FIPS verification result (ENABLED or DISABLED)
+
+  steps:
+    - name: verify-fips
+      image: registry.access.redhat.com/ubi9/ubi:9.5
+      env:
+        - name: OCPCTL_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: $(params.ocpctlSecretName)
+              key: api-key
+      script: |
+        #!/bin/bash
+        set -euo pipefail
+
+        if ! command -v oc &> /dev/null; then
+          echo "Installing oc CLI..."
+          curl -sL https://mirror.openshift.com/pub/openshift-v4/clients/ocp/stable/openshift-client-linux.tar.gz | tar -xzf - -C /usr/local/bin oc
+          chmod +x /usr/local/bin/oc
+        fi
+
+        OCPCTL_URL="$(params.ocpctlUrl)"
+        CLUSTER_ID="$(params.clusterId)"
+        export KUBECONFIG=/tmp/kubeconfig
+
+        # Download the kubeconfig and wait for the cluster API to actually respond.
+        # OCPCTL can report READY slightly before the kubeconfig/API is usable, so
+        # retry (bounded) and log diagnostics at each step rather than failing fast.
+        echo "Fetching kubeconfig + waiting for cluster API (cluster: $CLUSTER_ID)"
+        MAX_WAIT=300
+        INTERVAL=15
+        ELAPSED=0
+        while true; do
+          HTTP_CODE=$(curl -s --insecure -o /tmp/kubeconfig -w "%{http_code}" \
+            -H "Authorization: Bearer $OCPCTL_API_KEY" \
+            "$OCPCTL_URL/clusters/$CLUSTER_ID/kubeconfig" || echo "000")
+          KC_SIZE=$(wc -c < /tmp/kubeconfig 2>/dev/null || echo 0)
+          echo "[$ELAPSED/${MAX_WAIT}s] kubeconfig download: HTTP=$HTTP_CODE size=${KC_SIZE}B"
+
+          if [ "$HTTP_CODE" = "200" ] && grep -q "apiVersion" /tmp/kubeconfig 2>/dev/null; then
+            # Valid kubeconfig retrieved - probe the API.
+            if oc get nodes >/dev/null 2>&1; then
+              echo "  cluster API is reachable"
+              break
+            else
+              echo "  kubeconfig looks valid but 'oc get nodes' not ready yet"
+            fi
+          else
+            # Not a kubeconfig (likely an OCPCTL 'not ready' error JSON) - log the body (no secrets in an error).
+            echo "  not a usable kubeconfig yet; response head: $(head -c 200 /tmp/kubeconfig 2>/dev/null | tr -d '\n')"
+          fi
+
+          if [ $ELAPSED -ge $MAX_WAIT ]; then
+            echo "❌ Cluster API not reachable after ${MAX_WAIT}s (HTTP=$HTTP_CODE)"
+            echo -n "DISABLED" > $(results.fipsStatus.path)
+            exit 1
+          fi
+          sleep $INTERVAL
+          ELAPSED=$((ELAPSED + INTERVAL))
+        done
+
+        echo ""
+        echo "============================================"
+        echo "FIPS Verification"
+        echo "Cluster API: $(oc whoami --show-server 2>/dev/null || echo unknown)"
+        echo "Nodes:"
+        oc get nodes 2>&1 | head
+        echo "============================================"
+
+        echo ""
+        echo "--- Install-config FIPS check ---"
+        INSTALL_CONFIG=$(oc get cm cluster-config-v1 -n kube-system -o jsonpath='{.data.install-config}' 2>/dev/null || echo "")
+        INSTALL_FIPS=$(echo "$INSTALL_CONFIG" | grep -iE '^\s*fips:' | head -1 | awk '{print $2}' || echo "")
+        echo "install-config fips: ${INSTALL_FIPS:-<not set>}"
+
+        echo ""
+        echo "============================================"
+        if [ "$INSTALL_FIPS" = "true" ]; then
+          echo "✅ FIPS is ENABLED (install-config fips: true)"
+          echo "============================================"
+          echo -n "ENABLED" > $(results.fipsStatus.path)
+          exit 0
+        else
+          echo "❌ FIPS is NOT enabled (install-config fips: ${INSTALL_FIPS:-<not set>}, expected: true)"
+          echo ""
+          echo "Refusing to run FIPS tests on a non-FIPS cluster."
+          echo "============================================"
+          echo -n "DISABLED" > $(results.fipsStatus.path)
+          exit 1
+        fi

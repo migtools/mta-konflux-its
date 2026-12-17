@@ -17,7 +17,7 @@ spec:
     - name: uiTestBranch
       description: Branch of mta-tackle2-ui to use for tier-0 tests
       type: string
-      default: "main"
+      default: "release-0.11"
     - name: fipsProfile
       description: OCPCTL profile for the FIPS cluster
       type: string

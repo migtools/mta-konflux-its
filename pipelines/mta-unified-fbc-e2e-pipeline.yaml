@@ -416,4 +416,20 @@ spec:
           - name: pathInRepo
             value: tasks/ocpctl-pool-release.yaml
 
-    - name
+    - name: release-83
+      when:
+        - input: "$(tasks.lease-83.status)"
+          operator: in
+          values: ["Succeeded"]
+      params:
+        - name: clusterId
+          value: $(tasks.lease-83.results.clusterId)
+      taskRef:
+        resolver: git
+        params:
+          - name: url
+            value: https://github.com/migtools/mta-konflux-its
+          - name: revision
+            value: main
+          - name: pathInRepo
+            value: tasks/ocpctl-pool-release.yaml

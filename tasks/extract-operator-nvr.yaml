@@ -104,9 +104,20 @@ spec:
         # mirrored inconsistently/with lag, which made oras discover flaky.)
         echo "Reading bundle pullspec from FBC image label..."
         FBC_RC=0
-        FBC_INFO=$(oc image info "$FBC_IMAGE" --filter-by-os linux/amd64 -o json 2>&1) || FBC_RC=$?
+        for ATTEMPT in 1 2 3 4 5; do
+          FBC_RC=0
+          FBC_INFO=$(oc image info "$FBC_IMAGE" --filter-by-os linux/amd64 -o json 2>&1) || FBC_RC=$?
+          if [ "$FBC_RC" -eq 0 ]; then
+            break
+          fi
+
+          echo "  FBC image lookup failed (attempt $ATTEMPT/5)"
+          if [ "$ATTEMPT" -lt 5 ]; then
+            sleep $((ATTEMPT * 5))
+          fi
+        done
         if [ "$FBC_RC" -ne 0 ]; then
-          echo "ERROR: Could not inspect FBC image: $FBC_IMAGE"
+          echo "ERROR: Could not inspect FBC image after 5 attempts: $FBC_IMAGE"
           echo "$FBC_INFO" | head -c 300
           echo "unknown" > $(results.operatorNVR.path)
           exit 0
@@ -133,11 +144,21 @@ spec:
         for REGISTRY_URL in "registry.stage.redhat.io" "registry.redhat.io"; do
           TEST_IMAGE="${BUNDLE_IMAGE//registry.redhat.io/$REGISTRY_URL}"
 
-          IMAGE_RC=0
-          IMAGE_INFO=$(oc image info "$TEST_IMAGE" \
-            --filter-by-os linux/amd64 \
-            $REGISTRY_CONFIG_ARG \
-            -o json 2>&1) || IMAGE_RC=$?
+          for ATTEMPT in 1 2 3 4 5; do
+            IMAGE_RC=0
+            IMAGE_INFO=$(oc image info "$TEST_IMAGE" \
+              --filter-by-os linux/amd64 \
+              $REGISTRY_CONFIG_ARG \
+              -o json 2>&1) || IMAGE_RC=$?
+            if [ "$IMAGE_RC" -eq 0 ]; then
+              break
+            fi
+
+            echo "  registry $REGISTRY_URL lookup failed (attempt $ATTEMPT/5)"
+            if [ "$ATTEMPT" -lt 5 ]; then
+              sleep $((ATTEMPT * 5))
+            fi
+          done
 
           if [ "$IMAGE_RC" -ne 0 ]; then
             echo "  registry $REGISTRY_URL: not accessible, trying next"
